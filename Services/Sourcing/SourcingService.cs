@@ -1,4 +1,5 @@
 using System.Data;
+using nexthire_api.Billing;
 using nexthire_api.Data;
 using nexthire_api.DTOs;
 using nexthire_api.DTOs.Sourcing;
@@ -22,6 +23,7 @@ public class SourcingService : ISourcingService
     private readonly IWhatsAppMessengerRouteSyncService _whatsAppMessengerRouteSync;
     private readonly ISourcingLeadFitScoringAgent _fitScoringAgent;
     private readonly ILogger<SourcingService> _logger;
+    private readonly IBillingGuard _billing;
 
     public SourcingService(
         ISourcingRepository sourcing,
@@ -32,7 +34,8 @@ public class SourcingService : ISourcingService
         IMetaAdsService metaAdsService,
         IWhatsAppMessengerRouteSyncService whatsAppMessengerRouteSync,
         ISourcingLeadFitScoringAgent fitScoringAgent,
-        ILogger<SourcingService> logger)
+        ILogger<SourcingService> logger,
+        IBillingGuard billing)
     {
         _sourcing = sourcing;
         _candidates = candidates;
@@ -43,6 +46,7 @@ public class SourcingService : ISourcingService
         _whatsAppMessengerRouteSync = whatsAppMessengerRouteSync;
         _fitScoringAgent = fitScoringAgent;
         _logger = logger;
+        _billing = billing;
     }
 
     public Task<SourcingDashboardDto> GetDashboardAsync(Guid orgId)
@@ -333,6 +337,10 @@ public class SourcingService : ISourcingService
             ? lead.ResumeUrl.Trim()
             : ExtractResumeDocumentIdFromRawPayload(lead.RawPayloadJson);
 
+        // A conversion creates a new unique candidate record and consumes candidates.total.max (the already-converted and
+        // repair paths above re-associate an existing candidate and do not). When denied, the lead stays unconverted (recoverable).
+        return await _billing.WithCapacityAsync<ConvertLeadToCandidateResponseDto?>(orgId, NextHireBillingFeatures.Candidates, 1, async _ =>
+        {
         Guid candidateId;
         Guid? applicationId = null;
         var applicationCreated = false;
@@ -404,6 +412,7 @@ public class SourcingService : ISourcingService
             tx.Rollback();
             throw;
         }
+        });
     }
 
     private static CreateCandidateRequestDto BuildCreateCandidateFromLead(
@@ -552,7 +561,10 @@ public class SourcingService : ISourcingService
         if (!string.IsNullOrWhiteSpace(dto.Status))
             SourcingValidation.ValidateCampaignStatus(dto.Status.Trim().ToLowerInvariant());
 
-        var created = await _sourcing.CreateCampaignAsync(orgId, dto);
+        // New campaigns default to draft; only a campaign created as active consumes a slot.
+        var requested = NextHireBillingFeatures.IsActiveCampaignStatus(dto.Status) ? 1 : 0;
+        var created = await _billing.WithCapacityAsync(orgId, NextHireBillingFeatures.ActiveSourcingCampaigns, requested,
+            _ => _sourcing.CreateCampaignAsync(orgId, dto));
 
         // TODO: Meta Ads API — create/link remote campaign when external ids are provided (integration).
 
@@ -658,7 +670,10 @@ public class SourcingService : ISourcingService
             return await _sourcing.GetCampaignByIdAsync(orgId, campaignId);
         }
 
-        return await _sourcing.PatchCampaignStatusAsync(orgId, campaignId, status);
+        // Meta-linked activations are guarded inside MetaAdsService; here: local campaigns (draft/paused → active consumes a slot).
+        var requested = NextHireBillingFeatures.IsActiveCampaignStatus(status) && !NextHireBillingFeatures.IsActiveCampaignStatus(campaign.Status) ? 1 : 0;
+        return await _billing.WithCapacityAsync(orgId, NextHireBillingFeatures.ActiveSourcingCampaigns, requested,
+            _ => _sourcing.PatchCampaignStatusAsync(orgId, campaignId, status));
     }
 
     public async Task<bool> DeleteCampaignAsync(Guid orgId, Guid campaignId)

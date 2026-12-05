@@ -1,3 +1,4 @@
+using Nexa.Billing.Client;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using nexthire_api.DTOs;
@@ -44,7 +45,7 @@ public class OrgUsersController : ControllerBase
         {
             return Unauthorized(new { message = ex.Message });
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not BillingDeniedException)
         {
             _logger.LogError(ex, "Error listing org users");
             return StatusCode(500, new
@@ -123,7 +124,7 @@ public class OrgUsersController : ControllerBase
         {
             return Unauthorized(new { message = ex.Message });
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not BillingDeniedException)
         {
             _logger.LogError(ex, "Error inviting org user");
             return StatusCode(500, new { message = "An error occurred while inviting the user." });
@@ -159,7 +160,7 @@ public class OrgUsersController : ControllerBase
         {
             return Unauthorized(new { message = ex.Message });
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not BillingDeniedException)
         {
             _logger.LogError(ex, "Error removing invited org user {UserId}", id);
             return StatusCode(500, new { message = "An error occurred while removing the user." });

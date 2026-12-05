@@ -23,6 +23,15 @@
     <Content Remove="tests/**" />
     <None Remove="tests/**" />
     <EmbeddedResource Remove="tests/**" />
+    <Compile Remove="libs/**" />
+    <Content Remove="libs/**" />
+    <None Remove="libs/**" />
+    <EmbeddedResource Remove="libs/**" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Product-agnostic Nexa Billing client (logically isolated; see libs/Nexa.Billing.Client). -->
+    <ProjectReference Include="libs\Nexa.Billing.Client\Nexa.Billing.Client.csproj" />
   </ItemGroup>
 
   <ItemGroup>

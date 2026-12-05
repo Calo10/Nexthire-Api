@@ -1,3 +1,4 @@
+using nexthire_api.Billing;
 using nexthire_api.DTOs;
 using nexthire_api.Repositories;
 
@@ -13,6 +14,7 @@ public class OrgUserService : IOrgUserService
     private readonly IEmailService _email;
     private readonly IConfiguration _configuration;
     private readonly ILogger<OrgUserService> _logger;
+    private readonly IBillingGuard _billing;
 
     public OrgUserService(
         IUserRepository users,
@@ -22,7 +24,8 @@ public class OrgUserService : IOrgUserService
         INexaAccessTokenResolver nexaTokens,
         IEmailService email,
         IConfiguration configuration,
-        ILogger<OrgUserService> logger)
+        ILogger<OrgUserService> logger,
+        IBillingGuard billing)
     {
         _users = users;
         _roles = roles;
@@ -32,6 +35,7 @@ public class OrgUserService : IOrgUserService
         _email = email;
         _configuration = configuration;
         _logger = logger;
+        _billing = billing;
     }
 
     public async Task<IReadOnlyList<OrgUserDto>> ListAsync(
@@ -176,9 +180,17 @@ public class OrgUserService : IOrgUserService
             throw new ArgumentException("User is already an active member of this organization.");
 
         var nexaToken = await RequireNexaTokenAsync(requesterNexaUserId, dto.NexaAccessToken, cancellationToken);
-        var invite = await ResolveOrCreateInviteAsync(orgId, email, nexaRole, nexaToken, cancellationToken);
 
-        var nhUserId = await _users.UpsertPendingByEmailAsync(orgId, email, dto.FirstName, dto.LastName, dto.Phone);
+        // Seat policy: a pending invitation holds a seat (BillingEnforcement:CountPendingInvitesAsSeats). Re-sending an invitation to
+        // someone already pending does not consume another one. The invitation is only sent once the seat is granted, under the
+        // per-organization lock, so concurrent invites cannot exceed the limit.
+        var requestedSeats = existingUser is null ? 1 : 0;
+        var (invite, nhUserId) = await _billing.WithCapacityAsync(orgId, NextHireBillingFeatures.Seats, requestedSeats, async ct =>
+        {
+            var created = await ResolveOrCreateInviteAsync(orgId, email, nexaRole, nexaToken, ct);
+            var id = await _users.UpsertPendingByEmailAsync(orgId, email, dto.FirstName, dto.LastName, dto.Phone);
+            return (created, id);
+        }, cancellationToken);
 
         if (dto.NextHireRoleId.HasValue)
         {
@@ -287,6 +299,8 @@ public class OrgUserService : IOrgUserService
         }
 
         var deleted = await _users.DeleteFromOrgAsync(orgId, userId);
+        if (deleted)
+            await _billing.ReportCapacityAsync(orgId, NextHireBillingFeatures.Seats, cancellationToken);
         if (deleted)
         {
             _logger.LogInformation(

@@ -2,6 +2,8 @@ using System.Text;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.IdentityModel.Tokens;
 using Microsoft.OpenApi.Models;
+using Nexa.Billing.Client;
+using nexthire_api.Billing;
 using nexthire_api.Data;
 using nexthire_api.Options;
 using nexthire_api.Repositories;
@@ -38,7 +40,7 @@ if (builder.Environment.IsDevelopment())
 }
 
 // Add services to the container.
-builder.Services.AddControllers();
+builder.Services.AddControllers(o => o.Filters.Add<BillingDeniedExceptionFilter>());
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen(c =>
 {
@@ -243,6 +245,15 @@ builder.Services.AddScoped<IWhatsAppAiService, WhatsAppAiService>();
 
 // DB connection factory (SQL Server)
 builder.Services.AddSingleton<IDbConnectionFactory, SqlConnectionFactory>();
+
+// Nexa Billing (Phase 3): client + enforcement. Mode comes from BillingEnforcement:Mode (default Disabled).
+builder.Services.Configure<BillingEnforcementOptions>(builder.Configuration.GetSection(BillingEnforcementOptions.SectionName));
+builder.Services.AddSingleton<ICorrelationIdAccessor, HttpCorrelationIdAccessor>();
+builder.Services.AddNexaBillingClient(builder.Configuration);
+builder.Services.AddSingleton<ICapacityLock, SqlCapacityLock>();
+builder.Services.AddScoped<ICapacityCounter, SqlCapacityCounter>();
+builder.Services.AddScoped<IBillingGuard, BillingGuard>();
+builder.Services.AddScoped<BillingReconciliationService>();
 
 builder.Services.AddScoped<IDashboardRepository, DashboardRepository>();
 builder.Services.AddScoped<IJobRepository, JobRepository>();

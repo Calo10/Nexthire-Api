@@ -1,3 +1,4 @@
+using Nexa.Billing.Client;
 using System.Data.SqlClient;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -35,7 +36,7 @@ public class JobsController : ControllerBase
             var jobs = await _jobService.GetAllJobsAsync(orgId);
             return Ok(jobs);
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not BillingDeniedException)
         {
             _logger.LogError(ex, "Error getting jobs");
             return StatusCode(500, "An error occurred while retrieving jobs");
@@ -60,7 +61,7 @@ public class JobsController : ControllerBase
             }
             return Ok(job);
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not BillingDeniedException)
         {
             _logger.LogError(ex, "Error getting job {JobId}", id);
             return StatusCode(500, "An error occurred while retrieving the job");
@@ -93,7 +94,7 @@ public class JobsController : ControllerBase
         {
             return BadRequest(new { message = ex.Message });
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not BillingDeniedException)
         {
             _logger.LogError(ex, "Error creating job");
             return StatusCode(500, "An error occurred while creating the job");
@@ -127,7 +128,7 @@ public class JobsController : ControllerBase
         {
             return BadRequest(new { message = ex.Message });
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not BillingDeniedException)
         {
             _logger.LogError(ex, "Error updating job {JobId}", id);
             return StatusCode(500, "An error occurred while updating the job");
@@ -151,7 +152,7 @@ public class JobsController : ControllerBase
 
             return Ok(job);
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not BillingDeniedException)
         {
             _logger.LogError(ex, "Error refreshing updated date for job {JobId}", id);
             return StatusCode(500, "An error occurred while updating the job");
@@ -186,7 +187,7 @@ public class JobsController : ControllerBase
         {
             return Conflict(new { message = "Cannot delete job because it is referenced by other records." });
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not BillingDeniedException)
         {
             _logger.LogError(ex, "Error deleting job {JobId}", id);
             return StatusCode(500, new { message = "An error occurred while deleting the job" });
@@ -209,7 +210,7 @@ public class JobsController : ControllerBase
                 return NotFound(new { message = "No ad design saved for this job." });
             return Ok(design);
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not BillingDeniedException)
         {
             _logger.LogError(ex, "Error getting ad design for job {JobId}", id);
             return StatusCode(500, new { message = "An error occurred while retrieving the ad design" });
@@ -245,7 +246,7 @@ public class JobsController : ControllerBase
         {
             return BadRequest(new { message = ex.Message });
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not BillingDeniedException)
         {
             _logger.LogError(ex, "Error saving ad design for job {JobId}", id);
             return StatusCode(500, new { message = "An error occurred while saving the ad design" });
@@ -270,7 +271,7 @@ public class JobsController : ControllerBase
             await _jobService.DeleteAdDesignAsync(orgId, id, cancellationToken);
             return NoContent();
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not BillingDeniedException)
         {
             _logger.LogError(ex, "Error deleting ad design for job {JobId}", id);
             return StatusCode(500, new { message = "An error occurred while deleting the ad design" });

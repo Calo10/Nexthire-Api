@@ -9,6 +9,7 @@ using Azure;
 using Azure.AI.OpenAI;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Configuration;
+using nexthire_api.Billing;
 using nexthire_api.DTOs;
 using nexthire_api.DTOs.Meta;
 using nexthire_api.Options;
@@ -58,6 +59,7 @@ Output rules:
     private readonly IMarketingMetaCampaignRepository _marketingRepo;
     private readonly IMarketingMetaInsightsSnapshotRepository _insightsSnapshots;
     private readonly ILogger<MetaAdsService> _logger;
+    private readonly IBillingGuard _billing;
 
     private readonly JsonSerializerOptions _jsonSnake = new()
     {
@@ -84,8 +86,10 @@ Output rules:
         IJobRepository jobRepository,
         IMarketingMetaCampaignRepository marketingRepo,
         IMarketingMetaInsightsSnapshotRepository insightsSnapshots,
-        ILogger<MetaAdsService> logger)
+        ILogger<MetaAdsService> logger,
+        IBillingGuard billing)
     {
+        _billing = billing;
         _httpClientFactory = httpClientFactory;
         _configuration = configuration;
         _sourcingRepository = sourcingRepository;
@@ -250,6 +254,20 @@ Output rules:
         Guid orgId,
         CreateMetaCampaignRequest request,
         CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        await _billing.RequireFeatureAsync(orgId, NextHireBillingFeatures.MetaIntegration, cancellationToken);
+        // Campaigns are created PAUSED unless the client asks for ACTIVE; only an active campaign consumes a slot.
+        var status = MetaGraphPayloadBuilder.ToGraphObject(request.Campaign)["status"]?.GetValue<string>();
+        var requested = string.Equals(status, "ACTIVE", StringComparison.OrdinalIgnoreCase) ? 1 : 0;
+        return await _billing.WithCapacityAsync(orgId, NextHireBillingFeatures.ActiveSourcingCampaigns, requested,
+            ct => CreateCampaignCoreAsync(orgId, request, ct), cancellationToken);
+    }
+
+    private async Task<CreateMetaCampaignResponse> CreateCampaignCoreAsync(
+        Guid orgId,
+        CreateMetaCampaignRequest request,
+        CancellationToken cancellationToken)
     {
         var meta = await ResolveMetaAdsContextAsync(orgId, cancellationToken);
         ArgumentNullException.ThrowIfNull(request);
@@ -685,7 +703,19 @@ Output rules:
         string campaignRef,
         CancellationToken cancellationToken = default)
     {
+        await _billing.RequireFeatureAsync(orgId, NextHireBillingFeatures.MetaIntegration, cancellationToken);
         var target = await ResolveCampaignActionTargetAsync(orgId, campaignRef, cancellationToken);
+        var alreadyActive = target.LocalRecordId is { } localId
+            && NextHireBillingFeatures.IsActiveCampaignStatus((await _sourcingRepository.GetCampaignByIdAsync(orgId, localId))?.Status);
+        return await _billing.WithCapacityAsync(orgId, NextHireBillingFeatures.ActiveSourcingCampaigns, alreadyActive ? 0 : 1,
+            ct => ActivateMarketingCampaignCoreAsync(orgId, target, ct), cancellationToken);
+    }
+
+    private async Task<MetaMarketingCampaignActionResponse> ActivateMarketingCampaignCoreAsync(
+        Guid orgId,
+        CampaignActionTarget target,
+        CancellationToken cancellationToken)
+    {
         var meta = await ResolveMetaAdsContextAsync(orgId, cancellationToken);
         var client = _httpClientFactory.CreateClient(HttpClientName);
 
