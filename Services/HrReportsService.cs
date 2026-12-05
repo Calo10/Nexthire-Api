@@ -1176,7 +1176,7 @@ public class HrReportsService : IHrReportsService
         {
             try
             {
-                await _email.SendEmailAsync(recipient, subject, text, html, ct);
+                await _email.SendOrgEmailAsync(schedule.OrganizationId, "hr.report_schedule", recipient, subject, text, html, ct);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {

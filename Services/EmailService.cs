@@ -1,6 +1,8 @@
 using System.Diagnostics;
 using System.Net;
 using System.Net.Http.Json;
+using nexthire_api.Billing;
+using nexthire_api.Billing.Metering;
 
 namespace nexthire_api.Services;
 
@@ -9,12 +11,21 @@ public class EmailService : IEmailService
     private readonly HttpClient _httpClient;
     private readonly IConfiguration _configuration;
     private readonly ILogger<EmailService> _logger;
+    private readonly IConsumptionMeter _meter;
 
-    public EmailService(HttpClient httpClient, IConfiguration configuration, ILogger<EmailService> logger)
+    public EmailService(HttpClient httpClient, IConfiguration configuration, ILogger<EmailService> logger, IConsumptionMeter meter)
     {
         _httpClient = httpClient;
         _configuration = configuration;
         _logger = logger;
+        _meter = meter;
+    }
+
+    public Task SendOrgEmailAsync(Guid orgId, string operation, string toEmail, string subject, string plainText, string html,
+        CancellationToken cancellationToken = default)
+    {
+        if (orgId == Guid.Empty) throw new ArgumentException("A trusted organization id is required.", nameof(orgId));
+        return SendEmailViaMessengerFunctionAsync(operation, toEmail, subject, plainText, html, cancellationToken, orgId);
     }
 
     public Task SendEmailAsync(string toEmail, string subject, string plainText, string html, CancellationToken cancellationToken = default)
@@ -77,7 +88,8 @@ public class EmailService : IEmailService
         string subject,
         string plainText,
         string html,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        Guid? billedOrgId = null)
     {
         var messengerUrl = _configuration["MessengerFunction:Url"];
         var messengerCode = _configuration["MessengerFunction:Code"];
@@ -97,13 +109,21 @@ public class EmailService : IEmailService
 
         var correlationId = Activity.Current?.Id ?? Guid.NewGuid().ToString("N");
         var requestUrl = $"{messengerUrl}?code={Uri.EscapeDataString(messengerCode)}";
+        var messageId = Guid.NewGuid();
+        var recipients = new[] { toEmail };
+
+        // Billing: one unit per recipient, reserved before submission (only for organization email).
+        var ticket = billedOrgId is { } org
+            ? await _meter.ReserveAsync(org, MeterKinds.Email, NextHireBillingFeatures.EmailMonthly, emailType, recipients.Length,
+                messageId.ToString("N"), tenantId, cancellationToken)
+            : MeterTicket.Disabled;
 
         var payload = new
         {
             tenantId,
             correlationId,
             fromName,
-            to = new[] { toEmail },
+            to = recipients,
             subject,
             plainText,
             html
@@ -118,12 +138,37 @@ public class EmailService : IEmailService
 
         try
         {
-            var response = await _httpClient.PostAsJsonAsync(requestUrl, payload, cancellationToken);
-            var responseBody = await response.Content.ReadAsStringAsync(cancellationToken);
+            HttpResponseMessage response;
+            string responseBody;
+            try
+            {
+                using var request = new HttpRequestMessage(HttpMethod.Post, requestUrl) { Content = JsonContent.Create(payload) };
+                // Stable message id: the Messenger never enqueues the same id twice (no duplicate send on retries).
+                request.Headers.TryAddWithoutValidation("X-Message-Id", messageId.ToString("D"));
+                response = await _httpClient.SendAsync(request, cancellationToken);
+                responseBody = await response.Content.ReadAsStringAsync(cancellationToken);
+            }
+            catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+            {
+                // Uncertain hand-off: keep the reservation, the reconciler reads the Messenger status (never resends).
+                await _meter.MarkSubmittedAsync(ticket, messageId.ToString("D"), CancellationToken.None);
+                await _meter.MarkUncertainAsync(ticket, ex.GetType().Name, CancellationToken.None);
+                throw;
+            }
             var truncatedResponse = Truncate(responseBody, 600);
 
             if (!response.IsSuccessStatusCode)
             {
+                if ((int)response.StatusCode >= 500)
+                {
+                    await _meter.MarkSubmittedAsync(ticket, messageId.ToString("D"), CancellationToken.None);
+                    await _meter.MarkUncertainAsync(ticket, $"http_{(int)response.StatusCode}", CancellationToken.None);
+                }
+                else
+                {
+                    await _meter.ReleaseAsync(ticket, $"messenger_rejected_{(int)response.StatusCode}", CancellationToken.None);
+                }
+
                 _logger.LogError(
                     "Messenger Function HTTP failure. Type: {EmailType}, StatusCode: {StatusCode}, CorrelationId: {CorrelationId}, Response: {Response}",
                     emailType,
@@ -135,6 +180,7 @@ public class EmailService : IEmailService
                     $"Messenger Function returned non-success status code {(int)response.StatusCode}.");
             }
 
+            await _meter.MarkSubmittedAsync(ticket, messageId.ToString("D"), CancellationToken.None);
             _logger.LogInformation(
                 "Email sent via Messenger Function successfully. Type: {EmailType}, StatusCode: {StatusCode}, CorrelationId: {CorrelationId}, Response: {Response}",
                 emailType,
@@ -142,7 +188,7 @@ public class EmailService : IEmailService
                 correlationId,
                 truncatedResponse);
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not Nexa.Billing.Client.BillingDeniedException)
         {
             _logger.LogError(
                 ex,

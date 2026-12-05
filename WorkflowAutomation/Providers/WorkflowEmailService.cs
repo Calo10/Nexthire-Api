@@ -24,7 +24,10 @@ public sealed class WorkflowEmailService : IEmailService
 
         try
         {
-            await _emailService.SendEmailAsync(
+            // Metered per recipient as organization email (separately from the workflow execution).
+            await _emailService.SendOrgEmailAsync(
+                request.OrganizationId,
+                "workflow.send_email",
                 toEmail: request.To,
                 subject: request.Subject,
                 plainText: request.Body,
@@ -35,6 +38,15 @@ public sealed class WorkflowEmailService : IEmailService
             {
                 Success = true,
                 ExternalReferenceId = Guid.NewGuid().ToString("N"),
+            };
+        }
+        catch (Nexa.Billing.Client.BillingDeniedException ex)
+        {
+            return new EmailSendResult
+            {
+                Success = false,
+                ErrorCode = "billing." + ex.Denial.Code.ToLowerInvariant(),
+                ErrorMessage = ex.Denial.Message,
             };
         }
         catch (Exception ex)

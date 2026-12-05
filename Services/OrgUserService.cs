@@ -104,7 +104,8 @@ public class OrgUserService : IOrgUserService
             try
             {
                 var email = invite.Email.Trim().ToLowerInvariant();
-                await _users.UpsertPendingByEmailAsync(orgId, email, null, null, null);
+                var pendingId = await _users.UpsertPendingByEmailAsync(orgId, email, null, null, null);
+                await _users.SetInviteExpiryAsync(orgId, pendingId, invite.ExpiresAt);
             }
             catch (Exception ex)
             {
@@ -184,11 +185,14 @@ public class OrgUserService : IOrgUserService
         // Seat policy: a pending invitation holds a seat (BillingEnforcement:CountPendingInvitesAsSeats). Re-sending an invitation to
         // someone already pending does not consume another one. The invitation is only sent once the seat is granted, under the
         // per-organization lock, so concurrent invites cannot exceed the limit.
-        var requestedSeats = existingUser is null ? 1 : 0;
+        // Re-sending to someone whose invitation is still pending consumes nothing; an expired invitation no longer holds a seat,
+        // so inviting that person again needs one.
+        var requestedSeats = existingUser is null || !await _users.HoldsPendingSeatAsync(orgId, existingUser.Id) ? 1 : 0;
         var (invite, nhUserId) = await _billing.WithCapacityAsync(orgId, NextHireBillingFeatures.Seats, requestedSeats, async ct =>
         {
             var created = await ResolveOrCreateInviteAsync(orgId, email, nexaRole, nexaToken, ct);
             var id = await _users.UpsertPendingByEmailAsync(orgId, email, dto.FirstName, dto.LastName, dto.Phone);
+            await _users.SetInviteExpiryAsync(orgId, id, created.ExpiresAt == default ? null : created.ExpiresAt);
             return (created, id);
         }, cancellationToken);
 

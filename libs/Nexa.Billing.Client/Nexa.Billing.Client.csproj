@@ -1,17 +1,21 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <!--
     Product-agnostic client for the Nexa Billing internal API (v1/internal/billing).
-    Logically isolated: it must not reference any product code, so it can later move to a shared package
-    (separate repository / NuGet only with explicit authorization).
+    Canonical source: Nexthire-Api/libs/Nexa.Billing.Client (tests: Nexthire-Api/tests/nexthire-api.Tests/Billing).
+    Other services vendor an exact copy (see VERSION and docs/billing/shared-billing-client.md); no separate billing HTTP client per service.
+    Only Microsoft.Extensions.* dependencies, multi-targeted so .NET 8 Azure Functions and .NET 10 APIs share the same source.
   -->
   <PropertyGroup>
-    <TargetFramework>net10.0</TargetFramework>
+    <TargetFrameworks>net8.0;net10.0</TargetFrameworks>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <RootNamespace>Nexa.Billing.Client</RootNamespace>
   </PropertyGroup>
   <ItemGroup>
-    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <PackageReference Include="Microsoft.Extensions.Caching.Memory" Version="8.0.1" />
+    <PackageReference Include="Microsoft.Extensions.Http" Version="8.0.1" />
+    <PackageReference Include="Microsoft.Extensions.Options.ConfigurationExtensions" Version="8.0.0" />
+    <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="8.0.2" />
   </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="nexthire-api.Tests" />

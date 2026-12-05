@@ -24,9 +24,10 @@ public sealed class SqlCapacityCounter : ICapacityCounter
 
     private string? SqlFor(string featureKey) => featureKey switch
     {
-        // Seats: every NextHire user of the org; pending invitations (no Nexa user yet) count unless disabled.
+        // Seats: members of the org plus pending invitations that have not expired (unless pending invites are excluded).
+        // Rows created before expiry tracking (invite_expires_at NULL) keep counting until the next sync stores their expiry.
         NextHireBillingFeatures.Seats => _options.CurrentValue.CountPendingInvitesAsSeats
-            ? "SELECT COUNT_BIG(1) FROM nh_users WHERE org_id = @orgId"
+            ? "SELECT COUNT_BIG(1) FROM nh_users WHERE org_id = @orgId AND (nexa_user_id IS NOT NULL OR invite_expires_at IS NULL OR invite_expires_at > SYSDATETIMEOFFSET())"
             : "SELECT COUNT_BIG(1) FROM nh_users WHERE org_id = @orgId AND nexa_user_id IS NOT NULL",
         // Drafts, closed and filled jobs do not consume a slot.
         NextHireBillingFeatures.ActiveJobs => "SELECT COUNT_BIG(1) FROM jobs WHERE org_id = @orgId AND LOWER(LTRIM(RTRIM(status))) IN ('open','active')",

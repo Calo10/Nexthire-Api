@@ -20,6 +20,7 @@ namespace nexthire_api.WorkflowAutomation.Controllers;
 /// Also advances active <c>conversation.askQuestions</c> interviews before generic wait-resume.
 /// </summary>
 [ApiController]
+[nexthire_api.Security.InboundWebhookKey]
 [AllowAnonymous]
 [Route("api/webhooks/whatsapp")]
 public sealed class WhatsAppInboundWebhookController : ControllerBase

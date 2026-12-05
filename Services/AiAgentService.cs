@@ -1,3 +1,4 @@
+using nexthire_api.Billing.Metering;
 using System.ClientModel;
 using Azure;
 using Azure.AI.OpenAI;
@@ -49,6 +50,7 @@ public class AiAgentService : IAiAgentService
     private readonly IConfiguration _configuration;
     private readonly ILogger<AiAgentService> _logger;
     private readonly IBillingGuard _billing;
+    private readonly IMeteredChatClient _ai;
 
     public AiAgentService(
         IOrgAgentRepository agents,
@@ -65,8 +67,10 @@ public class AiAgentService : IAiAgentService
         IWorkflowTriggerService workflowTriggers,
         IConfiguration configuration,
         ILogger<AiAgentService> logger,
-        IBillingGuard billing)
+        IBillingGuard billing,
+        IMeteredChatClient ai)
     {
+        _ai = ai;
         _agents = agents;
         _chat = chat;
         _usage = usage;
@@ -743,21 +747,10 @@ public class AiAgentService : IAiAgentService
         string userPrompt,
         CancellationToken cancellationToken)
     {
-        var apiKey = _configuration["AzureOpenAI:ApiKey"]
-            ?? _configuration["AzureOpenAI:ChatApiKey"];
-        if (string.IsNullOrWhiteSpace(apiKey))
-            throw new InvalidOperationException("Azure OpenAI is not configured.");
-
-        var deployment = _configuration["AzureOpenAI:ChatDeployment"]
-            ?? _configuration["AzureOpenAI:Deployment"]
-            ?? "gpt-4o-mini";
-
-        var client = new AzureOpenAIClient(ResolveAzureOpenAiUri(), new AzureKeyCredential(apiKey));
-        var chatClient = client.GetChatClient(deployment);
-
         try
         {
-            var response = await chatClient.CompleteChatAsync(
+            var completion = await _ai.CompleteAsync(
+                new AiCall(orgId, "agent.chat", agentId, NextHireBillingFeatures.AiAgents),
                 [
                     new SystemChatMessage(systemPrompt),
                     new UserChatMessage(userPrompt),
@@ -770,8 +763,8 @@ public class AiAgentService : IAiAgentService
                 },
                 cancellationToken);
 
-            var text = response.Value.Content.FirstOrDefault()?.Text?.Trim() ?? string.Empty;
-            var usage = response.Value.Usage;
+            var text = completion.Content.FirstOrDefault()?.Text?.Trim() ?? string.Empty;
+            var usage = completion.Usage;
             var tokens = (usage?.InputTokenCount ?? 0) + (usage?.OutputTokenCount ?? 0);
             if (tokens <= 0) tokens = Math.Max(40, text.Length / 4);
             return (text, tokens);
@@ -1137,7 +1130,7 @@ public class AiAgentService : IAiAgentService
                         decision.JobTitle,
                         context.Notes);
                     var html = $"<div style=\"font-family:sans-serif;white-space:pre-wrap\">{System.Net.WebUtility.HtmlEncode(body).Replace("\n", "<br/>")}</div>";
-                    await _email.SendEmailAsync(decision.CandidateEmail.Trim(), subject, body, html, cancellationToken);
+                    await _email.SendOrgEmailAsync(orgId, "agent.candidate_outreach", decision.CandidateEmail.Trim(), subject, body, html, cancellationToken);
                 }
                 else
                 {
@@ -1347,7 +1340,7 @@ public class AiAgentService : IAiAgentService
                         decision.JobTitle,
                         context.Notes);
                     var html = $"<div style=\"font-family:sans-serif;white-space:pre-wrap\">{System.Net.WebUtility.HtmlEncode(body).Replace("\n", "<br/>")}</div>";
-                    await _email.SendEmailAsync(decision.CandidateEmail.Trim(), subject, body, html, cancellationToken);
+                    await _email.SendOrgEmailAsync(orgId, "agent.candidate_outreach", decision.CandidateEmail.Trim(), subject, body, html, cancellationToken);
                 }
                 else
                 {
@@ -1532,7 +1525,7 @@ public class AiAgentService : IAiAgentService
                         decision.JobTitle,
                         context.Notes);
                     var html = $"<div style=\"font-family:sans-serif;white-space:pre-wrap\">{System.Net.WebUtility.HtmlEncode(body).Replace("\n", "<br/>")}</div>";
-                    await _email.SendEmailAsync(decision.CandidateEmail.Trim(), subject, body, html, cancellationToken);
+                    await _email.SendOrgEmailAsync(orgId, "agent.candidate_outreach", decision.CandidateEmail.Trim(), subject, body, html, cancellationToken);
                 }
                 else
                 {

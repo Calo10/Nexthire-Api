@@ -143,7 +143,7 @@ public class OnboardingNotificationService : IOnboardingNotificationService
                     employeeName ??= (await repo.GetHeaderAsync(evt.OrganizationId, evt.OnboardingId, cancellationToken))?.EmployeeName ?? "an employee";
                     var (subject, text) = BuildMessage(evt.TriggerCode, employeeName);
                     var email = scope.ServiceProvider.GetRequiredService<IEmailService>();
-                    await email.SendEmailAsync(recipient.Email!, subject, text, $"<p>{System.Net.WebUtility.HtmlEncode(text)}</p>", cancellationToken);
+                    await email.SendOrgEmailAsync(evt.OrganizationId, "hr.onboarding_notification", recipient.Email!, subject, text, $"<p>{System.Net.WebUtility.HtmlEncode(text)}</p>", cancellationToken);
                     await repo.UpdateNotificationAttemptAsync(evt.OrganizationId, key, OnboardingNotificationStatuses.Sent, null, cancellationToken);
                 }
                 catch (Exception ex)

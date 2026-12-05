@@ -1,4 +1,6 @@
 using System.Text.Json;
+using Nexa.Billing.Client;
+using nexthire_api.Billing.Metering;
 using nexthire_api.WorkflowAutomation.Mapping;
 using Microsoft.Extensions.Logging;
 using Nexa.WorkflowAutomation.Contracts.Persistence;
@@ -46,13 +48,16 @@ public sealed class WorkflowTriggerService : IWorkflowTriggerService
     private readonly IWorkflowExecutionRepository _executions;
     private readonly IWorkflowEngine _engine;
     private readonly ILogger<WorkflowTriggerService> _logger;
+    private readonly IConsumptionMeter _meter;
 
     public WorkflowTriggerService(
         IWorkflowTriggerDefinitionLookup definitions,
         IWorkflowExecutionRepository executions,
         IWorkflowEngine engine,
-        ILogger<WorkflowTriggerService> logger)
+        ILogger<WorkflowTriggerService> logger,
+        IConsumptionMeter meter)
     {
+        _meter = meter;
         _definitions = definitions;
         _executions = executions;
         _engine = engine;
@@ -187,19 +192,38 @@ public sealed class WorkflowTriggerService : IWorkflowTriggerService
             now,
             variables);
 
+        bool created;
         try
         {
-            await _executions.AddAsync(execution, cancellationToken);
+            created = await WorkflowExecutionMetering.StartAsync(_meter, organizationId, executionId, "trigger", async () =>
+            {
+                try
+                {
+                    await _executions.AddAsync(execution, cancellationToken);
+                    return true;
+                }
+                catch (Exception ex) when (IsDuplicateExecutionConflict(ex))
+                {
+                    _logger.LogInformation(
+                        ex,
+                        "Duplicate trigger execution insert ignored. ExecutionId={ExecutionId}, DefinitionId={DefinitionId}",
+                        executionId,
+                        definition.Id);
+                    return false;
+                }
+            }, cancellationToken);
         }
-        catch (Exception ex) when (IsDuplicateExecutionConflict(ex))
+        catch (BillingDeniedException ex)
         {
+            // Allowance exhausted / restricted: the trigger is not executed and not retried; the refusal is kept in nh_billing_usage
+            // (status blocked) and the workflow definition, history and data are untouched.
             _logger.LogInformation(
-                ex,
-                "Duplicate trigger execution insert ignored. ExecutionId={ExecutionId}, DefinitionId={DefinitionId}",
-                executionId,
-                definition.Id);
+                "Workflow execution not started (billing {Code}). DefinitionId={DefinitionId}, Trigger={TriggerType}, Entity={EntityType}/{EntityId}",
+                ex.Denial.Code, definition.Id, triggerType, entityType, entityId);
             return;
         }
+        if (!created)
+            return;
 
         _logger.LogInformation(
             "Created workflow execution from trigger. ExecutionId={ExecutionId}, DefinitionId={DefinitionId}, Trigger={TriggerType}, Entity={EntityType}/{EntityId}",

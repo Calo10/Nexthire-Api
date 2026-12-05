@@ -1,42 +1,32 @@
-using Azure;
-using Azure.AI.OpenAI;
+using nexthire_api.Billing.Metering;
 using OpenAI.Chat;
 
 namespace nexthire_api.Services;
 
+/// <summary>Short chat replies (WhatsApp bot, lead fit scoring). Every call goes through the metered AI gateway.</summary>
 public class WhatsAppAiService : IWhatsAppAiService
 {
-    private readonly IConfiguration _configuration;
+    private readonly IMeteredChatClient _ai;
     private readonly ILogger<WhatsAppAiService> _logger;
 
-    public WhatsAppAiService(IConfiguration configuration, ILogger<WhatsAppAiService> logger)
+    public WhatsAppAiService(IMeteredChatClient ai, ILogger<WhatsAppAiService> logger)
     {
-        _configuration = configuration;
+        _ai = ai;
         _logger = logger;
     }
 
     public async Task<string> GenerateReplyAsync(
+        AiCall call,
         string systemPrompt,
         IReadOnlyList<ChatMessage> messages,
         string? modelOverride,
         CancellationToken cancellationToken)
     {
-        var apiKey = _configuration["AzureOpenAI:ApiKey"];
-        var deployment = modelOverride
-            ?? _configuration["AzureOpenAI:ChatDeployment"]
-            ?? _configuration["AzureOpenAI:Deployment"]
-            ?? "gpt-4o-mini";
-
-        if (string.IsNullOrWhiteSpace(apiKey))
-            throw new InvalidOperationException("AzureOpenAI configuration is missing.");
-
-        var client = new AzureOpenAIClient(ResolveResourceUri(), new AzureKeyCredential(apiKey));
-        var chatClient = client.GetChatClient(deployment);
-
         var chatMessages = new List<ChatMessage> { new SystemChatMessage(systemPrompt) };
         chatMessages.AddRange(messages);
 
-        var response = await chatClient.CompleteChatAsync(
+        var completion = await _ai.CompleteAsync(
+            call with { Deployment = string.IsNullOrWhiteSpace(modelOverride) ? call.Deployment : modelOverride },
             chatMessages,
             new ChatCompletionOptions
             {
@@ -45,7 +35,7 @@ public class WhatsAppAiService : IWhatsAppAiService
             },
             cancellationToken);
 
-        var content = response.Value.Content.FirstOrDefault()?.Text?.Trim();
+        var content = completion.Content.FirstOrDefault()?.Text?.Trim();
         if (string.IsNullOrWhiteSpace(content))
         {
             _logger.LogWarning("Azure OpenAI returned empty content for WhatsApp reply.");
@@ -53,25 +43,5 @@ public class WhatsAppAiService : IWhatsAppAiService
         }
 
         return content;
-    }
-
-    private Uri ResolveResourceUri()
-    {
-        var chatResource = _configuration["AzureOpenAI:ChatResource"]?.Trim();
-        if (!string.IsNullOrEmpty(chatResource))
-            return new Uri(chatResource.TrimEnd('/') + "/");
-
-        var endpoint = _configuration["AzureOpenAI:Endpoint"]?.Trim();
-        if (!string.IsNullOrEmpty(endpoint))
-        {
-            var uri = new Uri(endpoint);
-            return new Uri($"{uri.Scheme}://{uri.Authority}/");
-        }
-
-        var resource = _configuration["AzureOpenAI:Resource"]?.Trim();
-        if (!string.IsNullOrEmpty(resource))
-            return new Uri(resource.TrimEnd('/') + "/");
-
-        throw new InvalidOperationException("AzureOpenAI configuration is missing.");
     }
 }

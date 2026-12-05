@@ -10,6 +10,7 @@ using Azure.AI.OpenAI;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Configuration;
 using nexthire_api.Billing;
+using nexthire_api.Billing.Metering;
 using nexthire_api.DTOs;
 using nexthire_api.DTOs.Meta;
 using nexthire_api.Options;
@@ -60,6 +61,7 @@ Output rules:
     private readonly IMarketingMetaInsightsSnapshotRepository _insightsSnapshots;
     private readonly ILogger<MetaAdsService> _logger;
     private readonly IBillingGuard _billing;
+    private readonly IMeteredChatClient _ai;
 
     private readonly JsonSerializerOptions _jsonSnake = new()
     {
@@ -87,9 +89,11 @@ Output rules:
         IMarketingMetaCampaignRepository marketingRepo,
         IMarketingMetaInsightsSnapshotRepository insightsSnapshots,
         ILogger<MetaAdsService> logger,
-        IBillingGuard billing)
+        IBillingGuard billing,
+        IMeteredChatClient ai)
     {
         _billing = billing;
+        _ai = ai;
         _httpClientFactory = httpClientFactory;
         _configuration = configuration;
         _sourcingRepository = sourcingRepository;
@@ -157,6 +161,7 @@ Output rules:
             customInstructions = customInstructions[..2000] + "…";
 
         var imagePrompt = await BuildDallePromptFromJobAsync(
+            orgId,
             title,
             description,
             adText,
@@ -169,7 +174,7 @@ Output rules:
         if (string.IsNullOrEmpty(size))
             size = "1024x1024";
 
-        var (b64, revised) = await CallAzureImageGenerationsAsync(imagePrompt, size, cancellationToken);
+        var (b64, revised) = await CallAzureImageGenerationsAsync(orgId, imagePrompt, size, cancellationToken);
         var (w, h) = ParseSize(size);
 
         _logger.LogInformation(
@@ -3233,28 +3238,19 @@ Output rules:
     }
 
     private async Task<string> BuildDallePromptFromJobAsync(
+        Guid orgId,
         string title,
         string description,
         string? creativeMessage,
         string? aiInstructions,
         CancellationToken cancellationToken)
     {
-        var apiKey = _configuration["AzureOpenAI:ChatApiKey"]
-            ?? _configuration["AzureOpenAI:ApiKey"];
-        if (string.IsNullOrWhiteSpace(apiKey))
-            throw new InvalidOperationException("AzureOpenAI:ChatApiKey (or AzureOpenAI:ApiKey) is missing.");
-
         var deployment = _configuration["AzureOpenAI:ChatDeployment"]
             ?? _configuration["AzureOpenAI:Deployment"]
             ?? "gpt-4o-mini";
 
         try
         {
-            var client = new AzureOpenAIClient(
-                GetAzureOpenAiResourceUriFor("AzureOpenAI:ChatResource"),
-                new AzureKeyCredential(apiKey));
-            var chat = client.GetChatClient(deployment);
-
             var userContent =
                 $"Job title:\n{title}\n\nJob description:\n{description}";
             if (!string.IsNullOrWhiteSpace(creativeMessage))
@@ -3268,7 +3264,8 @@ Output rules:
                 new UserChatMessage(userContent)
             };
 
-            var completion = await chat.CompleteChatAsync(
+            var completion = await _ai.CompleteAsync(
+                new AiCall(orgId, "marketing.ad_image_prompt", Deployment: deployment),
                 messages,
                 new ChatCompletionOptions
                 {
@@ -3277,7 +3274,7 @@ Output rules:
                 },
                 cancellationToken);
 
-            var text = completion.Value.Content.FirstOrDefault()?.Text?.Trim();
+            var text = completion.Content.FirstOrDefault()?.Text?.Trim();
             if (!string.IsNullOrWhiteSpace(text))
                 return text;
         }
@@ -3321,6 +3318,35 @@ Output rules:
     }
 
     private async Task<(string B64Json, string? RevisedPrompt)> CallAzureImageGenerationsAsync(
+        Guid orgId,
+        string prompt,
+        string size,
+        CancellationToken cancellationToken)
+    {
+        var deployment = _configuration["AzureOpenAI:ImageDeployment"]?.Trim();
+        if (string.IsNullOrWhiteSpace(deployment))
+        {
+            throw new InvalidOperationException(
+                "AzureOpenAI:ImageDeployment is not set. Deploy a DALL·E 3 (or compatible) model in Azure OpenAI and set the deployment name.");
+        }
+        // Metered like every paid AI call. Nexa needs pricing for the image model: without it the call is refused in Enforced mode.
+        // The reservation's output estimate is configuration (BillingMetering:ImageOutputTokensEstimate), never a price.
+        var estimatedOutput = Math.Max(1, _configuration.GetValue("BillingMetering:ImageOutputTokensEstimate", 6240));
+        return await _ai.InvokeAsync(
+            new AiCall(orgId, "marketing.ad_image_generation"),
+            deployment,
+            Math.Max(1, prompt.Length / 3 + 16),
+            estimatedOutput,
+            async token =>
+            {
+                var (b64, revised, usage) = await CallAzureImageGenerationsCoreAsync(deployment, prompt, size, token);
+                return ((b64, revised), usage);
+            },
+            cancellationToken);
+    }
+
+    private async Task<(string B64Json, string? RevisedPrompt, ProviderUsage? Usage)> CallAzureImageGenerationsCoreAsync(
+        string deployment,
         string prompt,
         string size,
         CancellationToken cancellationToken)
@@ -3329,13 +3355,6 @@ Output rules:
             ?? _configuration["AzureOpenAI:ApiKey"];
         if (string.IsNullOrWhiteSpace(apiKey))
             throw new InvalidOperationException("AzureOpenAI:ImageApiKey (or AzureOpenAI:ApiKey) is missing.");
-
-        var deployment = _configuration["AzureOpenAI:ImageDeployment"]?.Trim();
-        if (string.IsNullOrWhiteSpace(deployment))
-        {
-            throw new InvalidOperationException(
-                "AzureOpenAI:ImageDeployment is not set. Deploy a DALL·E 3 (or compatible) model in Azure OpenAI and set the deployment name.");
-        }
 
         var apiVersion = _configuration["AzureOpenAI:ImagesApiVersion"]?.Trim() ?? "2024-02-01";
         var baseUri = GetAzureOpenAiResourceUri();
@@ -3376,11 +3395,11 @@ Output rules:
         if (doc.RootElement.TryGetProperty("error", out var errEl))
         {
             var msg = errEl.TryGetProperty("message", out var m) ? m.GetString() ?? "Image generation failed" : "Image generation failed";
-            throw new InvalidOperationException(msg);
+            throw new ProviderRejectedException((int)response.StatusCode, msg);
         }
 
         if (!response.IsSuccessStatusCode)
-            throw new InvalidOperationException($"Image generation failed ({(int)response.StatusCode}).");
+            throw new ProviderRejectedException((int)response.StatusCode, $"Image generation failed ({(int)response.StatusCode}).");
 
         if (!doc.RootElement.TryGetProperty("data", out var data) || data.ValueKind != JsonValueKind.Array || data.GetArrayLength() == 0)
             throw new InvalidOperationException("Image generation returned no data.");
@@ -3405,7 +3424,14 @@ Output rules:
             throw new InvalidOperationException("Image generation returned empty image data.");
 
             var revised = first.TryGetProperty("revised_prompt", out var rp) ? rp.GetString() : null;
-            return (b64, revised);
+            // Provider-reported usage when available (token-billed image models); otherwise null and the record is kept for operators.
+            ProviderUsage? usage = null;
+            if (doc.RootElement.TryGetProperty("usage", out var u) && u.ValueKind == JsonValueKind.Object)
+            {
+                long Read(string name) => u.TryGetProperty(name, out var v) && v.TryGetInt64(out var n) ? n : 0;
+                usage = new ProviderUsage(Read("input_tokens"), Read("output_tokens"), 0, null);
+            }
+            return (b64, revised, usage);
         }
     }
 

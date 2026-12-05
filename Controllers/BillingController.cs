@@ -1,3 +1,4 @@
+using nexthire_api.Billing.Metering;
 using System.Security.Cryptography;
 using System.Text;
 using Microsoft.AspNetCore.Authorization;
@@ -140,24 +141,43 @@ public class BillingController : ControllerBase
                 unit = f.Unit,
             });
         }
-        var consumption = Visible(s!).Where(f => f.Type == FeatureTypes.Consumption).Select(f => new
+        // Consumption allowances (AI tokens, emails, WhatsApp, workflow executions): machine-readable status with 70/90/100% thresholds.
+        // Only customer-visible allowance data is returned: never provider costs, prices or internal AI budgets.
+        CreditBalance? credits = null;
+        var hasAiAllowance = Visible(s!).Any(f => f.Type == FeatureTypes.Consumption && f.Key.StartsWith("ai.tokens", StringComparison.OrdinalIgnoreCase));
+        try { if (hasAiAllowance) credits = await _client.GetCreditsAsync(_context.For(orgId), ct); }
+        catch (BillingServiceException ex) { _logger.LogInformation("Credit balance unavailable ({Code}).", ex.ErrorCode ?? ex.StatusCode?.ToString()); }
+        var consumption = Visible(s!).Where(f => f.Type == FeatureTypes.Consumption).Select(f =>
         {
-            featureKey = f.Key,
-            used = f.Used,
-            reserved = f.Reserved,
-            limit = f.Unlimited ? null : f.Limit,
-            unlimited = f.Unlimited,
-            remaining = f.Unlimited ? null : f.Remaining,
-            unit = f.Unit,
-            resetPeriod = f.ResetPeriod,
-        });
+            var aiCredits = f.Key.StartsWith("ai.tokens", StringComparison.OrdinalIgnoreCase) ? credits?.Available : null;
+            var status = UsageStatus.Evaluate(f.Used, f.Reserved, f.Unlimited ? null : f.Limit, aiCredits);
+            return new
+            {
+                featureKey = f.Key,
+                used = f.Used,
+                reserved = f.Reserved,
+                limit = f.Unlimited ? null : f.Limit,
+                unlimited = f.Unlimited,
+                remaining = f.Unlimited ? null : f.Remaining,
+                percentUsed = status.PercentUsed,
+                threshold = status.Threshold,
+                restricted = status.Restricted || !s.Access.IsFull,
+                purchasedCreditsAvailable = aiCredits,
+                unit = f.Unit,
+                resetPeriod = f.ResetPeriod,
+            };
+        }).ToList();
         return Ok(new
         {
             product = s!.Product,
             currentPeriod = s.CurrentPeriod is null ? null : new { start = s.CurrentPeriod.Start, end = s.CurrentPeriod.End },
+            // Monthly allowances renew at the end of the current usage period (also for annual subscriptions).
+            allowancesRenewAt = s.CurrentPeriod?.End,
+            access = new { level = s.Access.Level, restricted = !s.Access.IsFull, reason = s.Access.Reason },
             capacity,
             consumption,
             overCapacity,
+            thresholds = UsageStatus.Thresholds,
         });
     }
 
@@ -231,14 +251,46 @@ public class BillingOperationsController : ControllerBase
         _configuration = configuration;
     }
 
-    [HttpPost("reconciliation")]
-    public async Task<IActionResult> ReconcileAll([FromQuery] bool dryRun = true, CancellationToken ct = default)
+    private IActionResult? Authorize()
     {
         var expected = _configuration["BillingEnforcement:OperatorKeySha256"];
         var presented = Request.Headers[OperatorKeyHeader].ToString();
         if (string.IsNullOrWhiteSpace(expected) || string.IsNullOrWhiteSpace(presented)) return NotFound();
         var hash = Encoding.UTF8.GetBytes(Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(presented))).ToLowerInvariant());
-        if (!CryptographicOperations.FixedTimeEquals(hash, Encoding.UTF8.GetBytes(expected.Trim().ToLowerInvariant()))) return Unauthorized();
+        return CryptographicOperations.FixedTimeEquals(hash, Encoding.UTF8.GetBytes(expected.Trim().ToLowerInvariant())) ? null : Unauthorized();
+    }
+
+    /// <summary>Operator inspection of metering records (pending confirmations/releases, unresolved, blocked). Filter by org and status.</summary>
+    [HttpGet("metering/records")]
+    public async Task<IActionResult> MeteringRecords([FromServices] IMeteringStore store, [FromQuery] Guid? orgId, [FromQuery] string? status,
+        [FromQuery] int max = 100, CancellationToken ct = default)
+    {
+        if (Authorize() is { } denied) return denied;
+        var rows = await store.ListAsync(orgId, status, max, ct);
+        return Ok(new { count = rows.Count, records = rows });
+    }
+
+    /// <summary>Safe replay of one unresolved record (keyed confirmations: replay never double counts).</summary>
+    [HttpPost("metering/records/{id:guid}/replay")]
+    public async Task<IActionResult> Replay(Guid id, [FromServices] UsageReconciler reconciler, CancellationToken ct = default)
+    {
+        if (Authorize() is { } denied) return denied;
+        var record = await reconciler.ReplayAsync(id, ct);
+        return record is null ? NotFound() : Ok(record);
+    }
+
+    /// <summary>Runs one reconciliation pass now (same as the background service).</summary>
+    [HttpPost("metering/reconcile")]
+    public async Task<IActionResult> ReconcileMetering([FromServices] UsageReconciler reconciler, CancellationToken ct = default)
+    {
+        if (Authorize() is { } denied) return denied;
+        return Ok(new { processed = await reconciler.RunOnceAsync(ct) });
+    }
+
+    [HttpPost("reconciliation")]
+    public async Task<IActionResult> ReconcileAll([FromQuery] bool dryRun = true, CancellationToken ct = default)
+    {
+        if (Authorize() is { } denied) return denied;
 
         var reports = new List<ReconciliationReport>();
         foreach (var orgId in await _reconciliation.ListOrganizationsAsync(ct))
@@ -254,3 +306,33 @@ public class BillingOperationsController : ControllerBase
         });
     }
 }
+
+/// <summary>Customer usage status of a consumption allowance: thresholds at 70, 90 and 100 percent.</summary>
+public static class UsageStatus
+{
+    public static readonly int[] Thresholds = [70, 90, 100];
+
+    public sealed record Result(decimal? PercentUsed, string Threshold, bool Restricted);
+
+    /// <param name="used">Confirmed usage in the period.</param>
+    /// <param name="reserved">Usage reserved by in-flight operations.</param>
+    /// <param name="limit">Included allowance (null = unlimited).</param>
+    /// <param name="purchasedCredits">Available purchased credits that extend the allowance (AI tokens); null when not applicable.</param>
+    public static Result Evaluate(decimal? used, decimal? reserved, decimal? limit, decimal? purchasedCredits)
+    {
+        if (limit is null) return new(null, "unlimited", false);
+        var consumed = (used ?? 0) + (reserved ?? 0);
+        if (limit <= 0)
+        {
+            var hasCredits = purchasedCredits is > 0;
+            return new(consumed > 0 ? 100m : 0m, hasCredits ? "included_exhausted_using_credits" : "not_included", !hasCredits);
+        }
+        var percent = decimal.Round(consumed * 100m / limit.Value, 1);
+        var threshold = percent >= 100 ? (purchasedCredits is > 0 ? "included_exhausted_using_credits" : "exhausted")
+            : percent >= 90 ? "critical_90"
+            : percent >= 70 ? "warning_70"
+            : "ok";
+        return new(percent, threshold, threshold == "exhausted");
+    }
+}
+

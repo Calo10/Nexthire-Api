@@ -27,6 +27,18 @@ public interface IBillingClient
     /// <summary>Records consumption that happened without a reservation. <paramref name="idempotencyKey"/> must be stable across retries.</summary>
     Task RecordUsageAsync(BillingCallContext ctx, string featureKey, long quantity, string source, DateTimeOffset? occurredAt, string idempotencyKey, CancellationToken ct = default);
 
+    /// <summary>
+    /// Reserves AI allowance (normalized tokens) and internal cost budget for one model call, using Nexa's model pricing catalog.
+    /// A refusal (402 limit/credits/budget, 422 missing pricing, 403 AI not included) is returned as a failed result, not thrown.
+    /// </summary>
+    Task<AiReservationResult> ReserveAiAsync(BillingCallContext ctx, AiReserveRequest request, string idempotencyKey, CancellationToken ct = default);
+
+    /// <summary>Records actual provider usage; with a reservation id it confirms it (unused estimate is released by Nexa). Keyed and replay-safe.</summary>
+    Task<AiUsageRecorded> RecordAiUsageAsync(BillingCallContext ctx, AiUsageReport usage, string idempotencyKey, CancellationToken ct = default);
+
+    /// <summary>Purchased AI credit balance of the organization for the product.</summary>
+    Task<CreditBalance> GetCreditsAsync(BillingCallContext ctx, CancellationToken ct = default);
+
     /// <summary>Public catalog of the product (public plans, prices, advertised features). No second catalog is kept in the product.</summary>
     Task<JsonElement> GetPublicCatalogAsync(string product, CancellationToken ct = default);
 }

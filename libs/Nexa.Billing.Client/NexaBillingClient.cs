@@ -98,6 +98,40 @@ public sealed class NexaBillingClient : IBillingClient
             new { featureKey, quantity, source, occurredAt }, idempotencyKey, retriable: true, ct);
     }
 
+    public async Task<AiReservationResult> ReserveAiAsync(BillingCallContext ctx, AiReserveRequest request, string idempotencyKey, CancellationToken ct = default)
+    {
+        RequireIdempotencyKey(idempotencyKey);
+        try
+        {
+            // Keyed: a retry with the same key replays the same reservation.
+            using var doc = await SendJsonAsync(ctx, "ai_reserve", HttpMethod.Post, $"{Base(ctx)}/ai/reserve", request, idempotencyKey, retriable: true, ct);
+            var body = doc!.RootElement.Deserialize<AiReserveResponse>(BillingJson.Options)!;
+            return new AiReservationResult(true, body.Reservation, null, body.Replayed, body.BillableTokens, body.EstimatedCost);
+        }
+        catch (BillingServiceException ex) when (ex.StatusCode is 402 or 422 || (ex.StatusCode == 403 && ex.ErrorCode == ReservationReasons.FeatureNotIncluded))
+        {
+            BillingTelemetry.ReservationFailure(ctx.Product, "ai.tokens.monthly");
+            return new AiReservationResult(false, null, ex.ErrorCode ?? ReservationReasons.LimitExceeded, false, 0, 0m);
+        }
+    }
+
+    public async Task<AiUsageRecorded> RecordAiUsageAsync(BillingCallContext ctx, AiUsageReport usage, string idempotencyKey, CancellationToken ct = default)
+    {
+        RequireIdempotencyKey(idempotencyKey);
+        if (usage.InputTokens < 0 || usage.OutputTokens < 0 || usage.CachedInputTokens < 0 || usage.CachedInputTokens > usage.InputTokens)
+            throw new ArgumentException("Token counts must be non-negative and cached input tokens cannot exceed input tokens.");
+        // Keyed by Nexa-Api (ai_usage_events.idempotency_key and the reservation commit are both replay-safe): safe to retry.
+        using var doc = await SendJsonAsync(ctx, "ai_usage", HttpMethod.Post, $"{Base(ctx)}/ai/usage", usage, idempotencyKey, retriable: true, ct);
+        var body = doc!.RootElement.Deserialize<AiUsageResponse>(BillingJson.Options)!;
+        return new AiUsageRecorded(body.EventId, body.BillableTokens, body.EstimatedCost);
+    }
+
+    public async Task<CreditBalance> GetCreditsAsync(BillingCallContext ctx, CancellationToken ct = default)
+    {
+        using var doc = await SendJsonAsync(ctx, "credits", HttpMethod.Get, $"{Base(ctx)}/credits", null, null, retriable: true, ct);
+        return doc!.RootElement.Deserialize<CreditBalance>(BillingJson.Options)!;
+    }
+
     public async Task<JsonElement> GetPublicCatalogAsync(string product, CancellationToken ct = default)
     {
         var ctx = new BillingCallContext(Guid.Empty, product, Activity.Current?.TraceId.ToString() ?? Guid.NewGuid().ToString("N"));
