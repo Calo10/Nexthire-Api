@@ -369,6 +369,21 @@ public class AiAgentService : IAiAgentService
                     scheduled: true,
                     cancellationToken);
             }
+            catch (BillingDeniedException denied)
+            {
+                // Stop, keep everything processed so far, mark billing-restricted and push the next run: no retry loop.
+                _logger.LogInformation("Scheduled {AgentId} stopped for org {OrgId}: billing {Code}.", agentId, agent.OrgId, denied.Code);
+                try
+                {
+                    var latest = (await _agents.ListActiveByAgentIdAsync(agentId)).FirstOrDefault(a => a.Id == agent.Id)?.Context ?? context;
+                    AriaSourcingPlaybook.StampBillingRestricted(latest, denied.Code, DateTimeOffset.UtcNow);
+                    await _agents.UpdateContextAsync(agent.OrgId, agent.AgentId, latest.ToJson());
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    _logger.LogWarning(ex, "Could not persist the billing restriction of scheduled {AgentId} for org {OrgId}.", agentId, agent.OrgId);
+                }
+            }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 _logger.LogWarning(ex, "Scheduled {AgentId} run failed for org {OrgId}.", agentId, agent.OrgId);
@@ -433,7 +448,7 @@ public class AiAgentService : IAiAgentService
                             continue;
                         }
                     }
-                    catch (Exception ex) when (ex is not OperationCanceledException)
+                    catch (Exception ex) when (ex is not OperationCanceledException and not BillingDeniedException)
                     {
                         result.Errors++;
                         _logger.LogWarning(ex, "Aria failed to score lead {LeadId}", lead.Id);
@@ -482,7 +497,7 @@ public class AiAgentService : IAiAgentService
                 }
             }
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (ex is not OperationCanceledException and not BillingDeniedException)
         {
             result.Errors++;
             _logger.LogError(ex, "Aria run failed for org {OrgId}", orgId);
@@ -972,7 +987,7 @@ public class AiAgentService : IAiAgentService
                 _logger.LogWarning(ex, "Vera could not sync marketing campaigns to sourcing for org {OrgId}", orgId);
             }
         }
-        catch (Exception ex) when (ex is not OperationCanceledException and not ArgumentException)
+        catch (Exception ex) when (ex is not OperationCanceledException and not BillingDeniedException and not ArgumentException)
         {
             result.Errors++;
             _logger.LogError(ex, "Vera run failed for org {OrgId}", orgId);
@@ -1177,7 +1192,7 @@ public class AiAgentService : IAiAgentService
                     outreachVars,
                     cancellationToken);
             }
-            catch (Exception ex) when (ex is not OperationCanceledException)
+            catch (Exception ex) when (ex is not OperationCanceledException and not BillingDeniedException)
             {
                 result.Errors++;
                 _logger.LogWarning(
@@ -1362,7 +1377,7 @@ public class AiAgentService : IAiAgentService
                 else
                     result.Invites++;
             }
-            catch (Exception ex) when (ex is not OperationCanceledException)
+            catch (Exception ex) when (ex is not OperationCanceledException and not BillingDeniedException)
             {
                 result.Errors++;
                 _logger.LogWarning(
@@ -1547,7 +1562,7 @@ public class AiAgentService : IAiAgentService
                 else
                     result.Offers++;
             }
-            catch (Exception ex) when (ex is not OperationCanceledException)
+            catch (Exception ex) when (ex is not OperationCanceledException and not BillingDeniedException)
             {
                 result.Errors++;
                 _logger.LogWarning(
