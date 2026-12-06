@@ -111,6 +111,10 @@ public sealed class UsageReconciler
                 r.LastError = outcome == "failed" ? "provider_rejected" : "not_accepted_by_messenger";
                 await MeterSettlement.ReleaseAsync(_store, _client, _context, r, _logger, ct);
                 break;
+            case "uncertain":
+                // The Messenger timed out talking to the provider and will not resend: an operator decides (replay confirms).
+                await UnresolvedAsync(r, "provider_outcome_uncertain");
+                return;
             default:
                 if (DateTimeOffset.UtcNow - r.CreatedAt > TimeSpan.FromHours(opts.MessageAcceptanceTimeoutHours))
                 {

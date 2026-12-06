@@ -104,13 +104,30 @@ public class UnitMeteringTests
         r.LastError.Should().StartWith("uncertain");
         f.Nexa.ReservedOf(Email).Should().Be(1, "the reservation is kept until the outcome is known");
 
-        f.Outcomes.Outcome = "uncertain";
+        f.Outcomes.Outcome = "pending";
         f.Store.Age(r.Id, TimeSpan.FromHours(25));
         f.Store.Records[r.Id].NextAttemptAt = DateTimeOffset.UtcNow.AddSeconds(-1);
         await f.Reconciler().RunOnceAsync(default);
 
         f.Store.Single().Status.Should().Be(MeterStatuses.Unresolved);
         messenger.Requests.Should().HaveCount(1, "an uncertain message is never resent blindly");
+    }
+
+    [Fact]
+    public async Task Messenger_reporting_an_uncertain_provider_outcome_becomes_unresolved_immediately()
+    {
+        var f = new MeteringFixture();
+        var messenger = new ScriptedHandler().Then(HttpStatusCode.Accepted, "{\"messageId\":\"m\",\"status\":\"queued\"}");
+        await EmailServiceFor(f, messenger).SendOrgEmailAsync(f.Org, "email.manual", "c@example.invalid", "s", "t", "h");
+
+        f.Outcomes.Outcome = "uncertain"; // Messenger: provider timeout, will not resend
+        f.Store.Records[f.Store.Single().Id].NextAttemptAt = DateTimeOffset.UtcNow.AddSeconds(-1);
+        await f.Reconciler().RunOnceAsync(default);
+
+        var r = f.Store.Single();
+        (r.Status, r.LastError).Should().Be((MeterStatuses.Unresolved, "provider_outcome_uncertain"));
+        f.Nexa.UsedOf(Email).Should().Be(0, "never guessed: an operator replays or releases it");
+        messenger.Requests.Should().HaveCount(1);
     }
 
     [Fact]
