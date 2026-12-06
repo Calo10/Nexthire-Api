@@ -261,6 +261,8 @@ builder.Services.AddScoped<BillingReconciliationService>();
 // Phase 4: centralized metering of paid executions (AI tokens, emails, WhatsApp, workflow executions).
 builder.Services.Configure<MeteringOptions>(builder.Configuration.GetSection(MeteringOptions.SectionName));
 builder.Services.AddSingleton<IMeteringStore, SqlMeteringStore>();
+builder.Services.AddScoped<nexthire_api.Billing.Account.INexaCustomerBilling, nexthire_api.Billing.Account.NexaCustomerBilling>();
+builder.Services.AddSingleton<nexthire_api.Billing.Account.IAiUsageBreakdown, nexthire_api.Billing.Account.SqlAiUsageBreakdown>();
 builder.Services.AddSingleton<IChatInvoker, AzureOpenAiChatInvoker>();
 builder.Services.AddScoped<IMeteredChatClient, MeteredChatClient>();
 builder.Services.AddScoped<IConsumptionMeter, ConsumptionMeter>();
