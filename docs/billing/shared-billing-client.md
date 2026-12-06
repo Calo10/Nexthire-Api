@@ -2,12 +2,13 @@
 
 A product-agnostic .NET client for the Nexa Billing internal API.
 
-* **Canonical source:** `Nexthire-Api/libs/Nexa.Billing.Client`.
-* **Version:** in `libs/Nexa.Billing.Client/VERSION` (currently `1.1.0`).
+* **Canonical source:** `Leadsphere-Api/libs/Nexa.Billing.Client` since 1.2.0 (Phase 6.1); Nexthire-Api holds an exact copy.
+* **Version:** in `libs/Nexa.Billing.Client/VERSION` (currently `1.2.0` in every copy, aligned in Phase 7). 1.2.0 is additive over 1.1.0: typed credit grants, provider reserve / confirm / release, trial start, and the `provider_budget_exceeded` / `provider_pricing_missing` error codes.
 * **No public package:** no public NuGet package and no extra repository.
 * **Vendored copies:**
   * Each consuming service keeps an **exact copy** under its own `libs/Nexa.Billing.Client` with the same `VERSION`.
-  * Today the only copy is Nexa-Document-Function.
+  * Copies: Nexthire-Api, Nexa-Document-Function, Leadsphere-Api, Leadsphere-Prospecting (all 1.2.0, identical source; target framework may differ).
+  * Phase 7 check: hash the `.cs` files of each copy; any difference is a release blocker.
 
 ## Capabilities
 
