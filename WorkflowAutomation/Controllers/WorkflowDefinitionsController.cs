@@ -1,3 +1,4 @@
+using nexthire_api.Billing;
 using nexthire_api.Security;
 using nexthire_api.WorkflowAutomation.DTOs;
 using nexthire_api.WorkflowAutomation.Mapping;
@@ -17,11 +18,14 @@ public sealed class WorkflowDefinitionsController : ControllerBase
 {
     private readonly SqlWorkflowDefinitionRepository _repository;
     private readonly IWorkflowDefinitionValidator _validator;
+    private readonly IBillingGuard _billing;
 
     public WorkflowDefinitionsController(
         SqlWorkflowDefinitionRepository repository,
-        IWorkflowDefinitionValidator validator)
+        IWorkflowDefinitionValidator validator,
+        IBillingGuard billing)
     {
+        _billing = billing;
         _repository = repository;
         _validator = validator;
     }
@@ -91,7 +95,10 @@ public sealed class WorkflowDefinitionsController : ControllerBase
 
             EnsureValid(definition);
 
-            await _repository.AddAsync(definition, cancellationToken);
+            await _billing.RequireFeatureAsync(orgId, NextHireBillingFeatures.Automation, cancellationToken);
+            await _billing.WithCapacityAsync(orgId, NextHireBillingFeatures.ActiveWorkflows,
+                definition.Status == WorkflowDefinitionStatus.Published ? 1 : 0,
+                async ct => { await _repository.AddAsync(definition, ct); return true; }, cancellationToken);
             return CreatedAtAction(
                 nameof(GetById),
                 new { id = definition.Id },
@@ -227,7 +234,10 @@ public sealed class WorkflowDefinitionsController : ControllerBase
             definition.PublishedAt = DateTimeOffset.UtcNow;
             EnsureValid(definition);
 
-            await _repository.UpdateAsync(definition, updatedBy, cancellationToken);
+            // Draft → Published activates the workflow: requires automation and an active-workflow slot.
+            await _billing.RequireFeatureAsync(orgId, NextHireBillingFeatures.Automation, cancellationToken);
+            await _billing.WithCapacityAsync(orgId, NextHireBillingFeatures.ActiveWorkflows, 1,
+                async ct => { await _repository.UpdateAsync(definition, updatedBy, ct); return true; }, cancellationToken);
             return Ok(WorkflowDefinitionMapper.ToResponse(definition, DateTimeOffset.UtcNow, updatedBy));
         }
         catch (UnauthorizedAccessException ex)
@@ -279,6 +289,7 @@ public sealed class WorkflowDefinitionsController : ControllerBase
             definition.ArchivedAt = DateTimeOffset.UtcNow;
 
             await _repository.UpdateAsync(definition, updatedBy, cancellationToken);
+            await _billing.ReportCapacityAsync(orgId, NextHireBillingFeatures.ActiveWorkflows, cancellationToken);
             return Ok(WorkflowDefinitionMapper.ToResponse(definition, DateTimeOffset.UtcNow, updatedBy));
         }
         catch (UnauthorizedAccessException ex)

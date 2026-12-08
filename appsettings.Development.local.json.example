@@ -32,5 +32,12 @@
   },
   "Jwt": {
     "SigningKey": "your-local-signing-key-at-least-32-chars"
+  },
+  "NexaBilling": {
+    "BaseUrl": "http://localhost:5278/",
+    "ServiceKey": "nexthire-service-key-issued-by-nexa-api"
+  },
+  "BillingEnforcement": {
+    "Mode": "Enforced"
   }
 }

@@ -1,3 +1,4 @@
+using nexthire_api.Billing.Metering;
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
@@ -215,11 +216,31 @@ public class WhatsAppInboundService : IWhatsAppInboundService
         var systemPrompt = BuildSystemPrompt(botConfig.SystemPrompt);
         var aiMessages = BuildAiMessages(history);
 
-        var aiResponse = await _aiService.GenerateReplyAsync(
-            systemPrompt,
-            aiMessages,
-            botConfig.BotModel,
-            cancellationToken);
+        // Billing: the paying organization is the one NextHire resolved for this conversation (own tenant mapping), never a value
+        // taken from the webhook payload as-is.
+        if (!Guid.TryParse(inbound.TenantId, out var billingOrgId) || billingOrgId == Guid.Empty)
+        {
+            _logger.LogWarning("[WhatsAppBot] No organization resolved for tenant {TenantId}; AI reply skipped.", inbound.TenantId);
+            return;
+        }
+
+        string aiResponse;
+        try
+        {
+            aiResponse = await _aiService.GenerateReplyAsync(
+                new AiCall(billingOrgId, "whatsapp.bot_reply", GateFeature: "sourcing.whatsapp.enabled"),
+                systemPrompt,
+                aiMessages,
+                botConfig.BotModel,
+                cancellationToken);
+        }
+        catch (Nexa.Billing.Client.BillingDeniedException ex)
+        {
+            // Allowance exhausted / restricted: the inbound message and conversation are kept; no automatic reply, no retry loop.
+            _logger.LogInformation("[WhatsAppBot] AI reply not sent (billing {Code}). ConversationId={ConversationId}",
+                ex.Denial.Code, context.ConversationId);
+            return;
+        }
 
         await SendAndPersistBotReplyAsync(inbound, context, aiResponse, cancellationToken);
 

@@ -1,3 +1,4 @@
+using nexthire_api.Billing;
 using nexthire_api.DTOs;
 using nexthire_api.Repositories;
 using nexthire_api.WorkflowAutomation;
@@ -9,13 +10,16 @@ public class CandidateService : ICandidateService
     private readonly ICandidateRepository _repo;
     private readonly IWorkflowTriggerService _workflowTriggers;
     private readonly ILogger<CandidateService> _logger;
+    private readonly IBillingGuard _billing;
 
     public CandidateService(
         ICandidateRepository repo,
         IWorkflowTriggerService workflowTriggers,
-        ILogger<CandidateService> logger)
+        ILogger<CandidateService> logger,
+        IBillingGuard billing)
     {
         _repo = repo;
+        _billing = billing;
         _workflowTriggers = workflowTriggers;
         _logger = logger;
     }
@@ -39,11 +43,13 @@ public class CandidateService : ICandidateService
         var exists = await _repo.ExistsByEmailAsync(orgId, emailLower);
         if (exists)
         {
-            _logger.LogInformation("Candidate email conflict on create. OrgId: {OrgId}, Email: {Email}", orgId, emailLower);
+            _logger.LogInformation("Candidate email conflict on create. OrgId: {OrgId}", orgId);
             return (null, true);
         }
 
-        var created = await _repo.InsertAsync(orgId, dto, emailLower);
+        // Duplicates are detected above, before any capacity is consumed; only a new unique record counts.
+        var created = await _billing.WithCapacityAsync(orgId, NextHireBillingFeatures.Candidates, 1,
+            _ => _repo.InsertAsync(orgId, dto, emailLower));
         if (created is not null)
         {
             await CandidateWorkflowDispatch.TryAsync(
@@ -89,6 +95,8 @@ public class CandidateService : ICandidateService
             return (false, false, true);
 
         var deleted = await _repo.DeleteAsync(orgId, id);
+        if (deleted)
+            await _billing.ReportCapacityAsync(orgId, NextHireBillingFeatures.Candidates);
         return (deleted, !deleted, false);
     }
 

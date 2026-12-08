@@ -61,6 +61,18 @@ public static class AriaSourcingPlaybook
         return context.NextRunAt.Value <= now;
     }
 
+    /// <summary>Scheduled run denied by billing: never loop. Denials wait one cadence period (allowance renewal, upgrade or credits);
+    /// a billing outage waits 15 minutes. Manual cadence never reschedules.</summary>
+    public static void StampBillingRestricted(AgentContextDto context, string code, DateTimeOffset now)
+    {
+        context.BillingRestrictedAt = now;
+        context.BillingRestrictionCode = code;
+        context.LastRunAt = now;
+        var period = CadencePeriod(context.Cadence);
+        context.NextRunAt = period is null ? null
+            : code == Nexa.Billing.Client.BillingErrorCodes.ServiceUnavailable ? now + TimeSpan.FromMinutes(15) : now + period.Value;
+    }
+
     public static void StampRun(AgentContextDto context, DateTimeOffset now)
     {
         context.LastRunAt = now;

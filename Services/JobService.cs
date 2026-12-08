@@ -1,3 +1,4 @@
+using nexthire_api.Billing;
 using nexthire_api.DTOs;
 using nexthire_api.Repositories;
 
@@ -6,10 +7,12 @@ namespace nexthire_api.Services;
 public class JobService : IJobService
 {
     private readonly IJobRepository _repo;
+    private readonly IBillingGuard _billing;
 
-    public JobService(IJobRepository repo)
+    public JobService(IJobRepository repo, IBillingGuard billing)
     {
         _repo = repo;
+        _billing = billing;
     }
 
     public async Task<IEnumerable<JobDto>> GetAllJobsAsync(Guid orgId)
@@ -35,13 +38,25 @@ public class JobService : IJobService
     public async Task<JobDto> CreateJobAsync(Guid orgId, Guid createdByUserId, CreateJobDto createJobDto)
     {
         ValidateLanguage(createJobDto.Language);
-        return await _repo.CreateAsync(orgId, createdByUserId, createJobDto);
+        // Status defaults to Open in the repository, so a job without status consumes an active-job slot; drafts do not.
+        var requested = NextHireBillingFeatures.IsActiveJobStatus(createJobDto.Status ?? "Open") ? 1 : 0;
+        return await _billing.WithCapacityAsync(orgId, NextHireBillingFeatures.ActiveJobs, requested,
+            _ => _repo.CreateAsync(orgId, createdByUserId, createJobDto));
     }
 
     public async Task<JobDto?> UpdateJobAsync(Guid orgId, Guid id, UpdateJobDto updateJobDto)
     {
         ValidateLanguage(updateJobDto.Language);
-        return await _repo.UpdateAsync(orgId, id, updateJobDto);
+        if (updateJobDto.Status is null)
+            return await _repo.UpdateAsync(orgId, id, updateJobDto);
+
+        // Publish / reopen / reactivate: only an inactive → active transition consumes a slot; closing releases it.
+        var existing = await _repo.GetByIdAsync(orgId, id);
+        if (existing is null)
+            return null;
+        var requested = !NextHireBillingFeatures.IsActiveJobStatus(existing.Status) && NextHireBillingFeatures.IsActiveJobStatus(updateJobDto.Status) ? 1 : 0;
+        return await _billing.WithCapacityAsync(orgId, NextHireBillingFeatures.ActiveJobs, requested,
+            _ => _repo.UpdateAsync(orgId, id, updateJobDto));
     }
 
     public async Task<JobDto?> TouchUpdatedAtAsync(Guid orgId, Guid id)
@@ -99,6 +114,8 @@ public class JobService : IJobService
             return (false, false, true);
 
         var deleted = await _repo.DeleteAsync(orgId, id);
+        if (deleted && NextHireBillingFeatures.IsActiveJobStatus(existing.Status))
+            await _billing.ReportCapacityAsync(orgId, NextHireBillingFeatures.ActiveJobs);
         return (deleted, !deleted, false);
     }
 

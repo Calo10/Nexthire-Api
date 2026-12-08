@@ -1,3 +1,4 @@
+using Nexa.Billing.Client;
 using System.Globalization;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -134,7 +135,7 @@ public class CandidatesController : ControllerBase
         {
             return BadRequest(new { message = ex.Message });
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not BillingDeniedException)
         {
             _logger.LogError(ex, "Error getting candidates");
             return StatusCode(500, new { message = "An error occurred while retrieving candidates" });
@@ -188,7 +189,7 @@ public class CandidatesController : ControllerBase
             LogClaimsShapeForDebug();
             return Unauthorized(new { message = ex.Message });
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not BillingDeniedException)
         {
             _logger.LogError(ex, "Error creating public candidate link");
             return StatusCode(500, new { message = "An error occurred while creating the public link" });
@@ -210,7 +211,7 @@ public class CandidatesController : ControllerBase
             LogClaimsShapeForDebug();
             return Unauthorized(new { message = ex.Message });
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not BillingDeniedException)
         {
             _logger.LogError(ex, "Error listing public candidate links");
             return StatusCode(500, new { message = "An error occurred while retrieving public links" });
@@ -234,7 +235,7 @@ public class CandidatesController : ControllerBase
             LogClaimsShapeForDebug();
             return Unauthorized(new { message = ex.Message });
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not BillingDeniedException)
         {
             _logger.LogError(ex, "Error deleting public candidate link {LinkId}", id);
             return StatusCode(500, new { message = "An error occurred while deleting the public link" });
@@ -274,7 +275,7 @@ public class CandidatesController : ControllerBase
             LogClaimsShapeForDebug();
             return Unauthorized(new { message = ex.Message });
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not BillingDeniedException)
         {
             _logger.LogError(ex, "Error listing candidate tags");
             return StatusCode(500, new { message = "An error occurred while retrieving tags" });
@@ -308,7 +309,7 @@ public class CandidatesController : ControllerBase
             LogClaimsShapeForDebug();
             return Unauthorized(new { message = ex.Message });
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not BillingDeniedException)
         {
             _logger.LogError(ex, "Error adding tag to candidate {CandidateId}", id);
             return StatusCode(500, new { message = "An error occurred while adding the tag" });
@@ -337,7 +338,7 @@ public class CandidatesController : ControllerBase
             LogClaimsShapeForDebug();
             return Unauthorized(new { message = ex.Message });
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not BillingDeniedException)
         {
             _logger.LogError(ex, "Error removing tag {TagId} from candidate {CandidateId}", tagId, id);
             return StatusCode(500, new { message = "An error occurred while removing the tag" });
@@ -366,7 +367,7 @@ public class CandidatesController : ControllerBase
             LogClaimsShapeForDebug();
             return Unauthorized(new { message = ex.Message });
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not BillingDeniedException)
         {
             _logger.LogError(ex, "Error listing notes for candidate {CandidateId}", id);
             return StatusCode(500, new { message = "An error occurred while retrieving notes" });
@@ -405,7 +406,7 @@ public class CandidatesController : ControllerBase
             LogClaimsShapeForDebug();
             return Unauthorized(new { message = ex.Message });
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not BillingDeniedException)
         {
             _logger.LogError(ex, "Error adding note to candidate {CandidateId}", id);
             return StatusCode(500, new { message = "An error occurred while adding the note" });
@@ -434,7 +435,7 @@ public class CandidatesController : ControllerBase
             LogClaimsShapeForDebug();
             return Unauthorized(new { message = ex.Message });
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not BillingDeniedException)
         {
             _logger.LogError(ex, "Error deleting note {NoteId} from candidate {CandidateId}", noteId, id);
             return StatusCode(500, new { message = "An error occurred while deleting the note" });
@@ -463,7 +464,7 @@ public class CandidatesController : ControllerBase
             LogClaimsShapeForDebug();
             return Unauthorized(new { message = ex.Message });
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not BillingDeniedException)
         {
             _logger.LogError(ex, "Error getting candidate {CandidateId}", id);
             return StatusCode(500, new { message = "An error occurred while retrieving the candidate" });
@@ -495,7 +496,7 @@ public class CandidatesController : ControllerBase
             LogClaimsShapeForDebug();
             return Unauthorized(new { message = ex.Message });
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not BillingDeniedException)
         {
             _logger.LogError(ex, "Error creating candidate");
             return StatusCode(500, new { message = "An error occurred while creating the candidate" });
@@ -564,7 +565,7 @@ public class CandidatesController : ControllerBase
         {
             return Conflict(new { message = "A candidate with this email already exists for your organization." });
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not BillingDeniedException)
         {
             _logger.LogError(ex, "Error creating candidate from apply form");
             return StatusCode(500, new { message = "An error occurred while creating the candidate" });
@@ -631,7 +632,7 @@ public class CandidatesController : ControllerBase
         {
             return Conflict(new { message = "This candidate already has an application for the selected job." });
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not BillingDeniedException)
         {
             _logger.LogError(ex, "Error creating application for candidate {CandidateId}", id);
             return StatusCode(500, new { message = "An error occurred while creating the application" });
@@ -665,7 +666,7 @@ public class CandidatesController : ControllerBase
             LogClaimsShapeForDebug();
             return Unauthorized(new { message = ex.Message });
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not BillingDeniedException)
         {
             _logger.LogError(ex, "Error updating candidate {CandidateId}", id);
             return StatusCode(500, new { message = "An error occurred while updating the candidate" });
@@ -698,7 +699,7 @@ public class CandidatesController : ControllerBase
             LogClaimsShapeForDebug();
             return Unauthorized(new { message = ex.Message });
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not BillingDeniedException)
         {
             _logger.LogError(ex, "Error deleting candidate {CandidateId}", id);
             return StatusCode(500, new { message = "An error occurred while deleting the candidate" });
@@ -748,7 +749,7 @@ public class CandidatesController : ControllerBase
         {
             return StatusCode(StatusCodes.Status502BadGateway, new { message = ex.Message });
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not BillingDeniedException)
         {
             _logger.LogError(ex, "Error uploading resume for candidate {CandidateId}", id);
             return StatusCode(500, new { message = "An error occurred while uploading the resume" });
@@ -816,7 +817,7 @@ public class CandidatesController : ControllerBase
                 _ => StatusCode(500, new { message = "An error occurred while retrieving resume download URL" })
             };
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not BillingDeniedException)
         {
             _logger.LogError(ex, "Error getting resume download-url for candidate {CandidateId}", candidateId);
             return StatusCode(500, new { message = "An error occurred while retrieving resume download URL" });
@@ -882,7 +883,7 @@ public class CandidatesController : ControllerBase
                 _ => StatusCode(500, new { message = "An error occurred while retrieving resume analysis" })
             };
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not BillingDeniedException)
         {
             _logger.LogError(ex, "Error getting resume analysis for candidate {CandidateId}", candidateId);
             return StatusCode(500, new { message = "An error occurred while retrieving resume analysis" });

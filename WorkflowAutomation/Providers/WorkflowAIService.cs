@@ -2,6 +2,7 @@ using System.ClientModel;
 using Azure;
 using Azure.AI.OpenAI;
 using OpenAI.Chat;
+using nexthire_api.Billing.Metering;
 using Nexa.WorkflowAutomation.Contracts.Providers;
 using Nexa.WorkflowAutomation.Serialization;
 
@@ -13,11 +14,13 @@ namespace nexthire_api.WorkflowAutomation.Providers;
 public sealed class WorkflowAIService : IAIService
 {
     private readonly IConfiguration _configuration;
+    private readonly IMeteredChatClient _ai;
     private readonly ILogger<WorkflowAIService> _logger;
 
-    public WorkflowAIService(IConfiguration configuration, ILogger<WorkflowAIService> logger)
+    public WorkflowAIService(IConfiguration configuration, IMeteredChatClient ai, ILogger<WorkflowAIService> logger)
     {
         _configuration = configuration;
+        _ai = ai;
         _logger = logger;
     }
 
@@ -59,14 +62,14 @@ public sealed class WorkflowAIService : IAIService
                     maxTokens = max;
             }
 
-            var client = new AzureOpenAIClient(ResolveUri(), new AzureKeyCredential(apiKey));
-            var chat = client.GetChatClient(deployment);
             var messages = new List<ChatMessage>();
             if (!string.IsNullOrWhiteSpace(systemPrompt))
                 messages.Add(new SystemChatMessage(systemPrompt));
             messages.Add(new UserChatMessage(request.Prompt ?? string.Empty));
 
-            var response = await chat.CompleteChatAsync(
+            // AI inside a workflow is metered as AI tokens (separately from the workflow execution itself).
+            var completion = await _ai.CompleteAsync(
+                new AiCall(request.OrganizationId, $"workflow.{request.Operation}", Deployment: deployment),
                 messages,
                 new ChatCompletionOptions
                 {
@@ -75,12 +78,22 @@ public sealed class WorkflowAIService : IAIService
                 },
                 cancellationToken);
 
-            var text = response.Value.Content.FirstOrDefault()?.Text?.Trim() ?? string.Empty;
+            var text = completion.Content.FirstOrDefault()?.Text?.Trim() ?? string.Empty;
             return new AIExecutionResult
             {
                 Success = true,
                 Output = WorkflowJsonSerializer.SerializeToElement(text),
                 ExternalReferenceId = Guid.NewGuid().ToString("N"),
+            };
+        }
+        catch (Nexa.Billing.Client.BillingDeniedException ex)
+        {
+            // Billing-restricted: the step fails with a stable code; the workflow engine does not loop on it.
+            return new AIExecutionResult
+            {
+                Success = false,
+                ErrorCode = "billing." + ex.Denial.Code.ToLowerInvariant(),
+                ErrorMessage = ex.Denial.Message,
             };
         }
         catch (ClientResultException ex) when (ex.Status == 401)

@@ -1,3 +1,4 @@
+using Nexa.Billing.Client;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using nexthire_api.DTOs;
@@ -47,7 +48,7 @@ public class SourcingController : ControllerBase
         {
             return Unauthorized(new { message = ex.Message });
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not BillingDeniedException)
         {
             _logger.LogError(ex, "Error loading sourcing dashboard");
             return StatusCode(500, new { message = "An error occurred while loading the sourcing dashboard." });
@@ -85,7 +86,7 @@ public class SourcingController : ControllerBase
         {
             return BadRequest(new { message = ex.Message });
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not BillingDeniedException)
         {
             _logger.LogError(ex, "Error listing sourcing leads");
             return StatusCode(500, new { message = "An error occurred while listing leads." });
@@ -136,7 +137,7 @@ public class SourcingController : ControllerBase
                 message = "Resume upload service is unavailable. Please try again in a moment."
             });
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not BillingDeniedException)
         {
             _logger.LogError(ex, "Error creating sourcing lead");
             return StatusCode(500, new { message = "An error occurred while creating the lead." });
@@ -170,7 +171,7 @@ public class SourcingController : ControllerBase
         {
             return Unauthorized(new { message = ex.Message });
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not BillingDeniedException)
         {
             _logger.LogError(ex, "Error loading sourcing lead {LeadId}", id);
             return StatusCode(500, new { message = "An error occurred while loading the lead." });
@@ -197,7 +198,7 @@ public class SourcingController : ControllerBase
         {
             return BadRequest(new { message = ex.Message });
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not BillingDeniedException)
         {
             _logger.LogError(ex, "Error updating sourcing lead {LeadId}", id);
             return StatusCode(500, new { message = "An error occurred while updating the lead." });
@@ -224,7 +225,7 @@ public class SourcingController : ControllerBase
         {
             return BadRequest(new { message = ex.Message });
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not BillingDeniedException)
         {
             _logger.LogError(ex, "Error patching lead status {LeadId}", id);
             return StatusCode(500, new { message = "An error occurred while updating lead status." });
@@ -259,7 +260,7 @@ public class SourcingController : ControllerBase
         {
             return BadRequest(new { message = ex.Message });
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not BillingDeniedException)
         {
             _logger.LogError(ex, "Error converting lead {LeadId} to candidate", id);
             return StatusCode(500, new { message = "An error occurred while converting the lead." });
@@ -280,7 +281,7 @@ public class SourcingController : ControllerBase
         {
             return Unauthorized(new { message = ex.Message });
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not BillingDeniedException)
         {
             _logger.LogError(ex, "Error listing sourcing source types");
             return StatusCode(500, new { message = "An error occurred while listing source types." });
@@ -301,7 +302,7 @@ public class SourcingController : ControllerBase
         {
             return Unauthorized(new { message = ex.Message });
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not BillingDeniedException)
         {
             _logger.LogError(ex, "Error listing source connections");
             return StatusCode(500, new { message = "An error occurred while listing source connections." });
@@ -328,7 +329,7 @@ public class SourcingController : ControllerBase
         {
             return BadRequest(new { message = ex.Message });
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not BillingDeniedException)
         {
             _logger.LogError(ex, "Error upserting source connection");
             return StatusCode(500, new { message = "An error occurred while saving the source connection." });
@@ -359,7 +360,7 @@ public class SourcingController : ControllerBase
         {
             return BadRequest(new { message = ex.Message });
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not BillingDeniedException)
         {
             _logger.LogError(ex, "Error listing sourcing campaigns");
             return StatusCode(500, new { message = "An error occurred while listing campaigns." });
@@ -384,7 +385,7 @@ public class SourcingController : ControllerBase
         {
             return BadRequest(new { message = ex.Message });
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not BillingDeniedException)
         {
             _logger.LogError(ex, "Error creating sourcing campaign");
             return StatusCode(500, new { message = "An error occurred while creating the campaign." });
@@ -407,7 +408,7 @@ public class SourcingController : ControllerBase
         {
             return Unauthorized(new { message = ex.Message });
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not BillingDeniedException)
         {
             _logger.LogError(ex, "Error loading campaign {CampaignId}", id);
             return StatusCode(500, new { message = "An error occurred while loading the campaign." });
@@ -434,7 +435,7 @@ public class SourcingController : ControllerBase
         {
             return BadRequest(new { message = ex.Message });
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not BillingDeniedException)
         {
             _logger.LogError(ex, "Error updating campaign {CampaignId}", id);
             return StatusCode(500, new { message = "An error occurred while updating the campaign." });
@@ -461,7 +462,7 @@ public class SourcingController : ControllerBase
         {
             return BadRequest(new { message = ex.Message });
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not BillingDeniedException)
         {
             _logger.LogError(ex, "Error patching campaign status {CampaignId}", id);
             return StatusCode(500, new { message = "An error occurred while updating campaign status." });
@@ -497,7 +498,7 @@ public class SourcingController : ControllerBase
                 metaCode = ex.MetaCode
             });
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not BillingDeniedException)
         {
             _logger.LogError(ex, "Error deleting campaign {CampaignId}", id);
             return StatusCode(500, new { message = "An error occurred while deleting the campaign." });
@@ -525,7 +526,7 @@ public class SourcingController : ControllerBase
         {
             return BadRequest(new { message = ex.Message });
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not BillingDeniedException)
         {
             _logger.LogError(ex, "Error creating sourcing tracking event");
             return StatusCode(500, new { message = "An error occurred while recording the event." });

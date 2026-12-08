@@ -1,7 +1,10 @@
+using nexthire_api.Billing.Metering;
 using System.Text;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.IdentityModel.Tokens;
 using Microsoft.OpenApi.Models;
+using Nexa.Billing.Client;
+using nexthire_api.Billing;
 using nexthire_api.Data;
 using nexthire_api.Options;
 using nexthire_api.Repositories;
@@ -38,7 +41,10 @@ if (builder.Environment.IsDevelopment())
 }
 
 // Add services to the container.
-builder.Services.AddControllers();
+// BackgroundWorkers:Enabled (default true) lets operators run an instance that serves HTTP only, e.g. a local diagnostic run
+// against a shared development database, without scheduled agents, report jobs or workflow resumes processing real data.
+var backgroundWorkersEnabled = builder.Configuration.GetValue("BackgroundWorkers:Enabled", true);
+builder.Services.AddControllers(o => o.Filters.Add<BillingDeniedExceptionFilter>());
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen(c =>
 {
@@ -226,7 +232,7 @@ builder.Services.AddScoped<IEmployeeService, EmployeeService>();
 builder.Services.AddScoped<IHrDocumentService, HrDocumentService>();
 builder.Services.AddScoped<IOrganizationService, OrganizationService>();
 builder.Services.AddScoped<IHrReportsService, HrReportsService>();
-builder.Services.AddHostedService<ReportScheduleHostedService>();
+if (backgroundWorkersEnabled) builder.Services.AddHostedService<ReportScheduleHostedService>();
 builder.Services.AddScoped<IOnboardingService, OnboardingService>();
 builder.Services.AddScoped<IOffboardingService, OffboardingService>();
 builder.Services.AddSingleton<IOnboardingNotificationService, OnboardingNotificationService>();
@@ -244,6 +250,26 @@ builder.Services.AddScoped<IWhatsAppAiService, WhatsAppAiService>();
 // DB connection factory (SQL Server)
 builder.Services.AddSingleton<IDbConnectionFactory, SqlConnectionFactory>();
 
+// Nexa Billing (Phase 3): client + enforcement. Mode comes from BillingEnforcement:Mode (default Disabled).
+builder.Services.Configure<BillingEnforcementOptions>(builder.Configuration.GetSection(BillingEnforcementOptions.SectionName));
+builder.Services.AddSingleton<ICorrelationIdAccessor, HttpCorrelationIdAccessor>();
+builder.Services.AddNexaBillingClient(builder.Configuration);
+builder.Services.AddSingleton<ICapacityLock, SqlCapacityLock>();
+builder.Services.AddScoped<ICapacityCounter, SqlCapacityCounter>();
+builder.Services.AddScoped<IBillingGuard, BillingGuard>();
+builder.Services.AddScoped<BillingReconciliationService>();
+// Phase 4: centralized metering of paid executions (AI tokens, emails, WhatsApp, workflow executions).
+builder.Services.Configure<MeteringOptions>(builder.Configuration.GetSection(MeteringOptions.SectionName));
+builder.Services.AddSingleton<IMeteringStore, SqlMeteringStore>();
+builder.Services.AddScoped<nexthire_api.Billing.Account.INexaCustomerBilling, nexthire_api.Billing.Account.NexaCustomerBilling>();
+builder.Services.AddSingleton<nexthire_api.Billing.Account.IAiUsageBreakdown, nexthire_api.Billing.Account.SqlAiUsageBreakdown>();
+builder.Services.AddSingleton<IChatInvoker, AzureOpenAiChatInvoker>();
+builder.Services.AddScoped<IMeteredChatClient, MeteredChatClient>();
+builder.Services.AddScoped<IConsumptionMeter, ConsumptionMeter>();
+builder.Services.AddScoped<IMessageOutcomeReader, MessengerOutcomeReader>();
+builder.Services.AddScoped<UsageReconciler>();
+if (backgroundWorkersEnabled) builder.Services.AddHostedService<UsageReconcilerHostedService>();
+
 builder.Services.AddScoped<IDashboardRepository, DashboardRepository>();
 builder.Services.AddScoped<IJobRepository, JobRepository>();
 builder.Services.AddScoped<IJobBotQuestionRepository, JobBotQuestionRepository>();
@@ -259,7 +285,7 @@ builder.Services.AddScoped<IPublicCandidateLinkRepository, PublicCandidateLinkRe
 builder.Services.AddScoped<IOrgAgentRepository, OrgAgentRepository>();
 builder.Services.AddScoped<IAgentChatRepository, AgentChatRepository>();
 builder.Services.AddScoped<ITokenUsageRepository, TokenUsageRepository>();
-builder.Services.AddHostedService<AriaScheduleHostedService>();
+if (backgroundWorkersEnabled) builder.Services.AddHostedService<AriaScheduleHostedService>();
 builder.Services.AddScoped<IRoleRepository, RoleRepository>();
 builder.Services.AddScoped<ITeamRepository, TeamRepository>();
 builder.Services.AddScoped<INexaTokenRepository, NexaTokenRepository>();
@@ -371,7 +397,7 @@ builder.Services.AddScoped<IWorkflowTriggerService, WorkflowTriggerService>();
 builder.Services.AddScoped<IWorkflowDueExecutionLookup>(sp =>
     sp.GetRequiredService<SqlWorkflowExecutionRepository>());
 builder.Services.AddScoped<WorkflowDelayResumeService>();
-builder.Services.AddHostedService<WorkflowDelayResumeHostedService>();
+if (backgroundWorkersEnabled) builder.Services.AddHostedService<WorkflowDelayResumeHostedService>();
 builder.Services.AddScoped<IInterviewSessionRepository, SqlInterviewSessionRepository>();
 builder.Services.AddScoped<IConversationInterviewService, ConversationInterviewService>();
 builder.Services.AddScoped<IWorkflowInboundResumeService, WorkflowInboundResumeService>();
@@ -522,6 +548,7 @@ await Task.WhenAll(
     EnsureAiAgentsSchemaAsync(app.Services),
     EnsureListIndexesAsync(app.Services),
     EnsureWorkflowAutomationSchemaAsync(app.Services),
+    EnsureBillingMeteringSchemaAsync(app.Services),
     coreHrEmployeesSchema,
     EnsureCoreHrOnboardingSchemaAsync(app.Services, coreHrEmployeesSchema),
     EnsureCoreHrOffboardingSchemaAsync(app.Services, coreHrEmployeesSchema),
@@ -553,6 +580,20 @@ static async Task ApplyCorsPolicyAsync(HttpContext context, string policyName)
 
     var result = corsService.EvaluatePolicy(context, policy);
     corsService.ApplyResult(result, context.Response);
+}
+
+static async Task EnsureBillingMeteringSchemaAsync(IServiceProvider services)
+{
+    var logger = services.GetRequiredService<ILogger<Program>>();
+    try
+    {
+        await services.GetRequiredService<IMeteringStore>().EnsureSchemaAsync();
+        logger.LogInformation("nh_billing_usage table is ready.");
+    }
+    catch (Exception ex)
+    {
+        logger.LogError(ex, "Failed to ensure nh_billing_usage schema (metering records cannot be stored).");
+    }
 }
 
 static async Task EnsureWhatsAppTenantMappingsAsync(IServiceProvider services)

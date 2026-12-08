@@ -54,6 +54,12 @@ public class UserRepository : IUserRepository
                 CREATE UNIQUE NONCLUSTERED INDEX UX_nh_users_nexa_user_id
                     ON dbo.nh_users (nexa_user_id)
                     WHERE nexa_user_id IS NOT NULL;
+            END;
+
+            -- Billing (additive): expiry of the Nexa invitation behind a pending row, so an expired invitation stops holding a seat.
+            IF COL_LENGTH('dbo.nh_users', 'invite_expires_at') IS NULL
+            BEGIN
+                ALTER TABLE dbo.nh_users ADD invite_expires_at datetimeoffset NULL;
             END";
 
         using var connection = _connectionFactory.CreateConnection();
@@ -113,6 +119,23 @@ public class UserRepository : IUserRepository
 
         var list = await AttachRolesAsync(connection, orgId, [row]);
         return list.FirstOrDefault();
+    }
+
+    public async Task SetInviteExpiryAsync(Guid orgId, Guid userId, DateTimeOffset? expiresAt)
+    {
+        using var connection = _connectionFactory.CreateConnection();
+        await connection.ExecuteAsync(
+            "UPDATE nh_users SET invite_expires_at = @expiresAt WHERE org_id = @orgId AND id = @userId AND nexa_user_id IS NULL;",
+            new { orgId, userId, expiresAt });
+    }
+
+    public async Task<bool> HoldsPendingSeatAsync(Guid orgId, Guid userId)
+    {
+        using var connection = _connectionFactory.CreateConnection();
+        return await connection.ExecuteScalarAsync<int>(
+            @"SELECT COUNT(1) FROM nh_users WHERE org_id = @orgId AND id = @userId AND nexa_user_id IS NULL
+              AND (invite_expires_at IS NULL OR invite_expires_at > SYSDATETIMEOFFSET());",
+            new { orgId, userId }) > 0;
     }
 
     public async Task<Guid> UpsertPendingByEmailAsync(Guid orgId, string email, string? firstName, string? lastName, string? phone)

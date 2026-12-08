@@ -152,7 +152,7 @@ public class OffboardingNotificationService : IOffboardingNotificationService
                 {
                     var (subject, text) = BuildMessage(evt.TriggerCode, employeeName, recipient.Role);
                     var email = scope.ServiceProvider.GetRequiredService<IEmailService>();
-                    await email.SendEmailAsync(recipient.Email!, subject, text, $"<p>{System.Net.WebUtility.HtmlEncode(text)}</p>", cancellationToken);
+                    await email.SendOrgEmailAsync(evt.OrganizationId, "hr.offboarding_notification", recipient.Email!, subject, text, $"<p>{System.Net.WebUtility.HtmlEncode(text)}</p>", cancellationToken);
                     await repo.UpdateNotificationAttemptAsync(evt.OrganizationId, key, OffboardingNotificationStatuses.Sent, null, cancellationToken);
                 }
                 catch (Exception ex)

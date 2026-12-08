@@ -18,8 +18,11 @@ public partial class JobBotQuestionService : IJobBotQuestionService
     private readonly IJobBotQuestionRepository _repository;
     private readonly IPipelineRepository _pipeline;
 
-    public JobBotQuestionService(IJobBotQuestionRepository repository, IPipelineRepository pipeline)
+    private readonly nexthire_api.Billing.IBillingGuard _billing;
+
+    public JobBotQuestionService(IJobBotQuestionRepository repository, IPipelineRepository pipeline, nexthire_api.Billing.IBillingGuard billing)
     {
+        _billing = billing;
         _repository = repository;
         _pipeline = pipeline;
     }
@@ -39,6 +42,7 @@ public partial class JobBotQuestionService : IJobBotQuestionService
     public async Task<JobBotQuestionDto> CreateAsync(Guid orgId, Guid jobId, CreateJobBotQuestionRequestDto dto)
     {
         await EnsureJobExistsAsync(orgId, jobId);
+        await _billing.RequireFeatureAsync(orgId, nexthire_api.Billing.NextHireBillingFeatures.ScreeningQuestions);
 
         var questionKey = NormalizeQuestionKey(dto.QuestionKey);
         ValidateQuestionKey(questionKey);

@@ -18,6 +18,7 @@ namespace nexthire_api.WorkflowAutomation.Controllers;
 /// Same resume path as WhatsApp: interview first, then Waiting execution by org + prospect email.
 /// </summary>
 [ApiController]
+[nexthire_api.Security.InboundWebhookKey]
 [AllowAnonymous]
 [Route("api/webhooks/email")]
 public sealed class EmailInboundWebhookController : ControllerBase

@@ -1,7 +1,10 @@
+using nexthire_api.Billing.Metering;
 using System.ClientModel;
 using Azure;
 using Azure.AI.OpenAI;
 using nexthire_api.Agents;
+using Nexa.Billing.Client;
+using nexthire_api.Billing;
 using nexthire_api.DTOs;
 using nexthire_api.DTOs.AiAgents;
 using nexthire_api.DTOs.Meta;
@@ -46,6 +49,8 @@ public class AiAgentService : IAiAgentService
     private readonly IWorkflowTriggerService _workflowTriggers;
     private readonly IConfiguration _configuration;
     private readonly ILogger<AiAgentService> _logger;
+    private readonly IBillingGuard _billing;
+    private readonly IMeteredChatClient _ai;
 
     public AiAgentService(
         IOrgAgentRepository agents,
@@ -61,8 +66,11 @@ public class AiAgentService : IAiAgentService
         IWhatsAppInboundService whatsApp,
         IWorkflowTriggerService workflowTriggers,
         IConfiguration configuration,
-        ILogger<AiAgentService> logger)
+        ILogger<AiAgentService> logger,
+        IBillingGuard billing,
+        IMeteredChatClient ai)
     {
+        _ai = ai;
         _agents = agents;
         _chat = chat;
         _usage = usage;
@@ -77,6 +85,7 @@ public class AiAgentService : IAiAgentService
         _workflowTriggers = workflowTriggers;
         _configuration = configuration;
         _logger = logger;
+        _billing = billing;
     }
 
     public async Task<IReadOnlyList<AgentCatalogItemDto>> ListCatalogAsync(Guid orgId)
@@ -116,6 +125,7 @@ public class AiAgentService : IAiAgentService
         if (existing is not null)
             return (existing, false);
 
+        await _billing.RequireFeatureAsync(orgId, NextHireBillingFeatures.AiAgents);
         var created = await _agents.InsertAsync(orgId, definition.AgentId, hiredBy);
         if (definition.AgentId == "sourcing")
         {
@@ -222,6 +232,8 @@ public class AiAgentService : IAiAgentService
         if (string.Equals(hired.Status, "paused", StringComparison.OrdinalIgnoreCase))
             throw new ArgumentException("Paused agents cannot run.");
 
+        await _billing.RequireFeatureAsync(orgId, NextHireBillingFeatures.AiAgents, cancellationToken);
+
         if (id == "sourcing")
             return await ExecuteAriaAsync(
                 orgId,
@@ -305,6 +317,13 @@ public class AiAgentService : IAiAgentService
             if (context is null || !AriaSourcingPlaybook.IsDue(context, DateTimeOffset.UtcNow))
                 continue;
 
+            // Scheduled runs are paid work: skip (do not fail) organizations whose plan does not include AI agents.
+            if (!await _billing.IsFeatureAllowedAsync(agent.OrgId, NextHireBillingFeatures.AiAgents, cancellationToken))
+            {
+                _logger.LogInformation("Skipping scheduled {AgentId} for org {OrgId}: AI agents not available on the current plan.", agentId, agent.OrgId);
+                continue;
+            }
+
             try
             {
                 if (agentId == "campaign")
@@ -349,6 +368,21 @@ public class AiAgentService : IAiAgentService
                     displayName: "Aria (scheduled)",
                     scheduled: true,
                     cancellationToken);
+            }
+            catch (BillingDeniedException denied)
+            {
+                // Stop, keep everything processed so far, mark billing-restricted and push the next run: no retry loop.
+                _logger.LogInformation("Scheduled {AgentId} stopped for org {OrgId}: billing {Code}.", agentId, agent.OrgId, denied.Code);
+                try
+                {
+                    var latest = (await _agents.ListActiveByAgentIdAsync(agentId)).FirstOrDefault(a => a.Id == agent.Id)?.Context ?? context;
+                    AriaSourcingPlaybook.StampBillingRestricted(latest, denied.Code, DateTimeOffset.UtcNow);
+                    await _agents.UpdateContextAsync(agent.OrgId, agent.AgentId, latest.ToJson());
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    _logger.LogWarning(ex, "Could not persist the billing restriction of scheduled {AgentId} for org {OrgId}.", agentId, agent.OrgId);
+                }
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
@@ -414,7 +448,7 @@ public class AiAgentService : IAiAgentService
                             continue;
                         }
                     }
-                    catch (Exception ex) when (ex is not OperationCanceledException)
+                    catch (Exception ex) when (ex is not OperationCanceledException and not BillingDeniedException)
                     {
                         result.Errors++;
                         _logger.LogWarning(ex, "Aria failed to score lead {LeadId}", lead.Id);
@@ -449,6 +483,13 @@ public class AiAgentService : IAiAgentService
                     result.ConvertedLeadIds.Add(converted.LeadId);
                     result.ConvertedCandidateIds.Add(converted.CandidateId);
                 }
+                catch (BillingDeniedException ex)
+                {
+                    // Candidate capacity reached (or billing unavailable): stop converting; remaining leads stay recoverable.
+                    result.Errors++;
+                    _logger.LogInformation("Aria stopped converting leads for org {OrgId}: {Code}", orgId, ex.Code);
+                    break;
+                }
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
                     result.Errors++;
@@ -456,7 +497,7 @@ public class AiAgentService : IAiAgentService
                 }
             }
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (ex is not OperationCanceledException and not BillingDeniedException)
         {
             result.Errors++;
             _logger.LogError(ex, "Aria run failed for org {OrgId}", orgId);
@@ -552,6 +593,7 @@ public class AiAgentService : IAiAgentService
 
         var current = await _agents.GetByAgentIdAsync(orgId, id);
         if (current is null) return null;
+        await _billing.RequireFeatureAsync(orgId, NextHireBillingFeatures.AiAgents, cancellationToken);
         if (string.Equals(current.Status, "paused", StringComparison.OrdinalIgnoreCase))
             throw new ArgumentException("Paused agents cannot chat.");
 
@@ -720,21 +762,10 @@ public class AiAgentService : IAiAgentService
         string userPrompt,
         CancellationToken cancellationToken)
     {
-        var apiKey = _configuration["AzureOpenAI:ApiKey"]
-            ?? _configuration["AzureOpenAI:ChatApiKey"];
-        if (string.IsNullOrWhiteSpace(apiKey))
-            throw new InvalidOperationException("Azure OpenAI is not configured.");
-
-        var deployment = _configuration["AzureOpenAI:ChatDeployment"]
-            ?? _configuration["AzureOpenAI:Deployment"]
-            ?? "gpt-4o-mini";
-
-        var client = new AzureOpenAIClient(ResolveAzureOpenAiUri(), new AzureKeyCredential(apiKey));
-        var chatClient = client.GetChatClient(deployment);
-
         try
         {
-            var response = await chatClient.CompleteChatAsync(
+            var completion = await _ai.CompleteAsync(
+                new AiCall(orgId, "agent.chat", agentId, NextHireBillingFeatures.AiAgents),
                 [
                     new SystemChatMessage(systemPrompt),
                     new UserChatMessage(userPrompt),
@@ -747,8 +778,8 @@ public class AiAgentService : IAiAgentService
                 },
                 cancellationToken);
 
-            var text = response.Value.Content.FirstOrDefault()?.Text?.Trim() ?? string.Empty;
-            var usage = response.Value.Usage;
+            var text = completion.Content.FirstOrDefault()?.Text?.Trim() ?? string.Empty;
+            var usage = completion.Usage;
             var tokens = (usage?.InputTokenCount ?? 0) + (usage?.OutputTokenCount ?? 0);
             if (tokens <= 0) tokens = Math.Max(40, text.Length / 4);
             return (text, tokens);
@@ -956,7 +987,7 @@ public class AiAgentService : IAiAgentService
                 _logger.LogWarning(ex, "Vera could not sync marketing campaigns to sourcing for org {OrgId}", orgId);
             }
         }
-        catch (Exception ex) when (ex is not OperationCanceledException and not ArgumentException)
+        catch (Exception ex) when (ex is not OperationCanceledException and not BillingDeniedException and not ArgumentException)
         {
             result.Errors++;
             _logger.LogError(ex, "Vera run failed for org {OrgId}", orgId);
@@ -1114,7 +1145,7 @@ public class AiAgentService : IAiAgentService
                         decision.JobTitle,
                         context.Notes);
                     var html = $"<div style=\"font-family:sans-serif;white-space:pre-wrap\">{System.Net.WebUtility.HtmlEncode(body).Replace("\n", "<br/>")}</div>";
-                    await _email.SendEmailAsync(decision.CandidateEmail.Trim(), subject, body, html, cancellationToken);
+                    await _email.SendOrgEmailAsync(orgId, "agent.candidate_outreach", decision.CandidateEmail.Trim(), subject, body, html, cancellationToken);
                 }
                 else
                 {
@@ -1161,7 +1192,7 @@ public class AiAgentService : IAiAgentService
                     outreachVars,
                     cancellationToken);
             }
-            catch (Exception ex) when (ex is not OperationCanceledException)
+            catch (Exception ex) when (ex is not OperationCanceledException and not BillingDeniedException)
             {
                 result.Errors++;
                 _logger.LogWarning(
@@ -1324,7 +1355,7 @@ public class AiAgentService : IAiAgentService
                         decision.JobTitle,
                         context.Notes);
                     var html = $"<div style=\"font-family:sans-serif;white-space:pre-wrap\">{System.Net.WebUtility.HtmlEncode(body).Replace("\n", "<br/>")}</div>";
-                    await _email.SendEmailAsync(decision.CandidateEmail.Trim(), subject, body, html, cancellationToken);
+                    await _email.SendOrgEmailAsync(orgId, "agent.candidate_outreach", decision.CandidateEmail.Trim(), subject, body, html, cancellationToken);
                 }
                 else
                 {
@@ -1346,7 +1377,7 @@ public class AiAgentService : IAiAgentService
                 else
                     result.Invites++;
             }
-            catch (Exception ex) when (ex is not OperationCanceledException)
+            catch (Exception ex) when (ex is not OperationCanceledException and not BillingDeniedException)
             {
                 result.Errors++;
                 _logger.LogWarning(
@@ -1509,7 +1540,7 @@ public class AiAgentService : IAiAgentService
                         decision.JobTitle,
                         context.Notes);
                     var html = $"<div style=\"font-family:sans-serif;white-space:pre-wrap\">{System.Net.WebUtility.HtmlEncode(body).Replace("\n", "<br/>")}</div>";
-                    await _email.SendEmailAsync(decision.CandidateEmail.Trim(), subject, body, html, cancellationToken);
+                    await _email.SendOrgEmailAsync(orgId, "agent.candidate_outreach", decision.CandidateEmail.Trim(), subject, body, html, cancellationToken);
                 }
                 else
                 {
@@ -1531,7 +1562,7 @@ public class AiAgentService : IAiAgentService
                 else
                     result.Offers++;
             }
-            catch (Exception ex) when (ex is not OperationCanceledException)
+            catch (Exception ex) when (ex is not OperationCanceledException and not BillingDeniedException)
             {
                 result.Errors++;
                 _logger.LogWarning(
