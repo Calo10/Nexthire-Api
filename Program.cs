@@ -261,6 +261,7 @@ builder.Services.AddScoped<BillingReconciliationService>();
 // Phase 4: centralized metering of paid executions (AI tokens, emails, WhatsApp, workflow executions).
 builder.Services.Configure<MeteringOptions>(builder.Configuration.GetSection(MeteringOptions.SectionName));
 builder.Services.AddSingleton<IMeteringStore, SqlMeteringStore>();
+builder.Services.AddScoped<nexthire_api.Billing.ITrialStarter, nexthire_api.Billing.TrialStarter>();
 builder.Services.AddScoped<nexthire_api.Billing.Account.INexaCustomerBilling, nexthire_api.Billing.Account.NexaCustomerBilling>();
 builder.Services.AddSingleton<nexthire_api.Billing.Account.IAiUsageBreakdown, nexthire_api.Billing.Account.SqlAiUsageBreakdown>();
 builder.Services.AddSingleton<IChatInvoker, AzureOpenAiChatInvoker>();
@@ -549,6 +550,7 @@ await Task.WhenAll(
     EnsureListIndexesAsync(app.Services),
     EnsureWorkflowAutomationSchemaAsync(app.Services),
     EnsureBillingMeteringSchemaAsync(app.Services),
+    EnsureTrialRequestsSchemaAsync(app.Services),
     coreHrEmployeesSchema,
     EnsureCoreHrOnboardingSchemaAsync(app.Services, coreHrEmployeesSchema),
     EnsureCoreHrOffboardingSchemaAsync(app.Services, coreHrEmployeesSchema),
@@ -580,6 +582,14 @@ static async Task ApplyCorsPolicyAsync(HttpContext context, string policyName)
 
     var result = corsService.EvaluatePolicy(context, policy);
     corsService.ApplyResult(result, context.Response);
+}
+
+static async Task EnsureTrialRequestsSchemaAsync(IServiceProvider services)
+{
+    using var scope = services.CreateScope();
+    var logger = scope.ServiceProvider.GetRequiredService<ILogger<Program>>();
+    try { await scope.ServiceProvider.GetRequiredService<nexthire_api.Billing.ITrialStarter>().EnsureSchemaAsync(); }
+    catch (Exception ex) { logger.LogError(ex, "Failed to ensure nh_trial_requests schema (free trials cannot be requested)."); }
 }
 
 static async Task EnsureBillingMeteringSchemaAsync(IServiceProvider services)
