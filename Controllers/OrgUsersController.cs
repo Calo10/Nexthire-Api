@@ -1,3 +1,4 @@
+using Nexa.Billing.Client;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using nexthire_api.DTOs;
@@ -44,7 +45,7 @@ public class OrgUsersController : ControllerBase
         {
             return Unauthorized(new { message = ex.Message });
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not BillingDeniedException)
         {
             _logger.LogError(ex, "Error listing org users");
             return StatusCode(500, new
@@ -55,9 +56,13 @@ public class OrgUsersController : ControllerBase
         }
     }
 
+    /// <summary>
+    /// The caller's NextHire profile. A signed-in Nexa member whose organization never entered NextHire (e.g. a LeadSphere-only organization)
+    /// has no NextHire profile: that is 403 <c>nexthire_membership_required</c> (authenticated, not granted), never 404, and nothing is created here.
+    /// </summary>
     [HttpGet("me")]
     [ProducesResponseType(typeof(OrgUserDto), StatusCodes.Status200OK)]
-    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     public async Task<ActionResult<OrgUserDto>> Me(CancellationToken cancellationToken)
     {
         try
@@ -66,7 +71,12 @@ public class OrgUsersController : ControllerBase
             var nexaUserId = ClaimUtils.RequireNexaUserId(User);
             var user = await _orgUsers.GetCurrentAsync(orgId, nexaUserId, cancellationToken);
             if (user is null)
-                return NotFound(new { message = "User not found in this organization." });
+                return StatusCode(StatusCodes.Status403Forbidden, new
+                {
+                    code = "nexthire_membership_required",
+                    state = "no_nexthire_membership",
+                    message = "This user has no NextHire access in this organization. An administrator must invite the user to NextHire."
+                });
             return Ok(user);
         }
         catch (UnauthorizedAccessException ex)
@@ -123,7 +133,7 @@ public class OrgUsersController : ControllerBase
         {
             return Unauthorized(new { message = ex.Message });
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not BillingDeniedException)
         {
             _logger.LogError(ex, "Error inviting org user");
             return StatusCode(500, new { message = "An error occurred while inviting the user." });
@@ -159,7 +169,7 @@ public class OrgUsersController : ControllerBase
         {
             return Unauthorized(new { message = ex.Message });
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not BillingDeniedException)
         {
             _logger.LogError(ex, "Error removing invited org user {UserId}", id);
             return StatusCode(500, new { message = "An error occurred while removing the user." });

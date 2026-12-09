@@ -1,5 +1,7 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Nexa.Billing.Client;
+using nexthire_api.Billing;
 using nexthire_api.DTOs;
 using nexthire_api.Repositories;
 using nexthire_api.Security;
@@ -14,8 +16,11 @@ public class TemplatesController : ControllerBase
     private readonly ITemplatesRepository _repo;
     private readonly ILogger<TemplatesController> _logger;
 
-    public TemplatesController(ITemplatesRepository repo, ILogger<TemplatesController> logger)
+    private readonly IBillingGuard _billing;
+
+    public TemplatesController(ITemplatesRepository repo, ILogger<TemplatesController> logger, IBillingGuard billing)
     {
+        _billing = billing;
         _repo = repo;
         _logger = logger;
     }
@@ -50,7 +55,7 @@ public class TemplatesController : ControllerBase
         {
             return Unauthorized(new { message = ex.Message });
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not BillingDeniedException)
         {
             _logger.LogError(ex, "Error listing templates");
             return StatusCode(500, new { message = "An error occurred while retrieving templates" });
@@ -79,7 +84,7 @@ public class TemplatesController : ControllerBase
         {
             return Unauthorized(new { message = ex.Message });
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not BillingDeniedException)
         {
             _logger.LogError(ex, "Error getting template {TemplateId}", id);
             return StatusCode(500, new { message = "An error occurred while retrieving the template" });
@@ -120,14 +125,17 @@ public class TemplatesController : ControllerBase
 
             var isActive = request.IsActive ?? true;
 
-            var created = await _repo.CreateAsync(orgId, request, channelNormalized, subjectNormalized, isActive);
+            // Active email templates consume messaging.email_templates.max (WhatsApp templates are not enforced: partial feature).
+            var requested = channelNormalized == "email" && isActive ? 1 : 0;
+            var created = await _billing.WithCapacityAsync(orgId, NextHireBillingFeatures.EmailTemplates, requested,
+                _ => _repo.CreateAsync(orgId, request, channelNormalized, subjectNormalized, isActive));
             return CreatedAtAction(nameof(Get), new { id = created.Id }, created);
         }
         catch (UnauthorizedAccessException ex)
         {
             return Unauthorized(new { message = ex.Message });
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not BillingDeniedException)
         {
             _logger.LogError(ex, "Error creating template");
             return StatusCode(500, new { message = "An error occurred while creating the template" });
@@ -164,7 +172,10 @@ public class TemplatesController : ControllerBase
 
             var isActive = request.IsActive ?? existing.IsActive;
 
-            var updated = await _repo.UpdateAsync(orgId, id, request, channelNormalized, subjectNormalized, isActive);
+            var requested = channelNormalized == "email" && isActive && !existing.IsActive ? 1 : 0;
+            var updated = await _billing.WithCapacityAsync(orgId, NextHireBillingFeatures.EmailTemplates,
+                channelNormalized == "email" ? requested : 0,
+                _ => _repo.UpdateAsync(orgId, id, request, channelNormalized, subjectNormalized, isActive));
             if (updated == null)
                 return NotFound(new { message = $"Template with ID {id} not found" });
 
@@ -174,7 +185,7 @@ public class TemplatesController : ControllerBase
         {
             return Unauthorized(new { message = ex.Message });
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not BillingDeniedException)
         {
             _logger.LogError(ex, "Error updating template {TemplateId}", id);
             return StatusCode(500, new { message = "An error occurred while updating the template" });
@@ -195,6 +206,7 @@ public class TemplatesController : ControllerBase
             var orgId = ClaimUtils.RequireOrgId(User);
 
             var deleted = await _repo.DeleteAsync(orgId, id);
+            if (deleted) await _billing.ReportCapacityAsync(orgId, NextHireBillingFeatures.EmailTemplates);
             if (!deleted)
                 return NotFound(new { message = $"Template with ID {id} not found" });
 
@@ -204,7 +216,7 @@ public class TemplatesController : ControllerBase
         {
             return Unauthorized(new { message = ex.Message });
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not BillingDeniedException)
         {
             _logger.LogError(ex, "Error deleting template {TemplateId}", id);
             return StatusCode(500, new { message = "An error occurred while deleting the template" });

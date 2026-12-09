@@ -1,3 +1,4 @@
+using Nexa.Billing.Client;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using System.Data.SqlClient;
@@ -84,7 +85,7 @@ public class ApplicationsController : ControllerBase
         {
             return Unauthorized(new { message = ex.Message });
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not BillingDeniedException)
         {
             _logger.LogError(ex, "Error listing applications");
             return StatusCode(500, new { message = "An error occurred while retrieving applications" });
@@ -114,7 +115,7 @@ public class ApplicationsController : ControllerBase
         {
             return Unauthorized(new { message = ex.Message });
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not BillingDeniedException)
         {
             _logger.LogError(ex, "Error getting application {ApplicationId}", id);
             return StatusCode(500, new { message = "An error occurred while retrieving the application" });
@@ -146,7 +147,7 @@ public class ApplicationsController : ControllerBase
         {
             return Unauthorized(new { message = ex.Message });
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not BillingDeniedException)
         {
             _logger.LogError(ex, "Error getting tasks for application {ApplicationId}", id);
             return StatusCode(500, new { message = "An error occurred while retrieving application tasks" });
@@ -181,7 +182,7 @@ public class ApplicationsController : ControllerBase
         {
             return Unauthorized(new { message = ex.Message });
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not BillingDeniedException)
         {
             _logger.LogError(ex, "Error getting notes for application {ApplicationId}", id);
             return StatusCode(500, new { message = "An error occurred while retrieving application notes" });
@@ -224,7 +225,7 @@ public class ApplicationsController : ControllerBase
         {
             return Unauthorized(new { message = ex.Message });
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not BillingDeniedException)
         {
             _logger.LogError(ex, "Error creating note for application {ApplicationId}", id);
             return StatusCode(500, new { message = "An error occurred while creating the note" });
@@ -259,7 +260,7 @@ public class ApplicationsController : ControllerBase
         {
             return Unauthorized(new { message = ex.Message });
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not BillingDeniedException)
         {
             _logger.LogError(ex, "Error getting stage history for application {ApplicationId}", id);
             return StatusCode(500, new { message = "An error occurred while retrieving stage history" });
@@ -325,7 +326,7 @@ public class ApplicationsController : ControllerBase
         {
             return Unauthorized(new { message = ex.Message });
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not BillingDeniedException)
         {
             _logger.LogError(ex, "Error creating application");
             return StatusCode(500, new { message = "An error occurred while creating the application" });
@@ -446,7 +447,7 @@ public class ApplicationsController : ControllerBase
         {
             return Unauthorized(new { message = ex.Message });
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not BillingDeniedException)
         {
             _logger.LogError(ex, "Error creating application from apply form");
             return StatusCode(500, new { message = "An error occurred while creating the application" });
@@ -499,7 +500,7 @@ public class ApplicationsController : ControllerBase
         {
             return Unauthorized(new { message = ex.Message });
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not BillingDeniedException)
         {
             _logger.LogError(ex, "Error getting kanban board");
             return StatusCode(500, new { message = "An error occurred while retrieving kanban board" });
@@ -540,7 +541,7 @@ public class ApplicationsController : ControllerBase
         {
             return Unauthorized(new { message = ex.Message });
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not BillingDeniedException)
         {
             _logger.LogError(ex, "Error moving application {ApplicationId}", id);
             return StatusCode(500, new { message = "An error occurred while moving application" });
@@ -605,7 +606,7 @@ public class ApplicationsController : ControllerBase
         {
             return Unauthorized(new { message = ex.Message });
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not BillingDeniedException)
         {
             _logger.LogError(ex, "Error patching application {ApplicationId}", id);
             return StatusCode(500, new { message = "An error occurred while updating the application" });
@@ -651,7 +652,7 @@ public class ApplicationsController : ControllerBase
         {
             return Unauthorized(new { message = ex.Message });
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not BillingDeniedException)
         {
             _logger.LogError(ex, "Error updating application status {ApplicationId}", id);
             return StatusCode(500, new { message = "An error occurred while updating the application status" });
@@ -693,7 +694,7 @@ public class ApplicationsController : ControllerBase
         {
             return Unauthorized(new { message = ex.Message });
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not BillingDeniedException)
         {
             _logger.LogError(ex, "Error moving stage for application {ApplicationId}", id);
             return StatusCode(500, new { message = "An error occurred while moving application stage" });
@@ -723,7 +724,7 @@ public class ApplicationsController : ControllerBase
         {
             return Unauthorized(new { message = ex.Message });
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not BillingDeniedException)
         {
             _logger.LogError(ex, "Error deleting application {ApplicationId}", id);
             return StatusCode(500, new { message = "An error occurred while deleting the application" });

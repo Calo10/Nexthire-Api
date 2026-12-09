@@ -6,6 +6,7 @@ using nexthire_api.Services;
 namespace nexthire_api.Controllers;
 
 [ApiController]
+[nexthire_api.Security.InboundWebhookKey]
 [Route("api/integrations/whatsapp")]
 public class WhatsAppIntegrationController : ControllerBase
 {

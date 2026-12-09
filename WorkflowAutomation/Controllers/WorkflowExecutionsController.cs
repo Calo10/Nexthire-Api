@@ -1,3 +1,4 @@
+using nexthire_api.Billing.Metering;
 using nexthire_api.Security;
 using nexthire_api.WorkflowAutomation.DTOs;
 using nexthire_api.WorkflowAutomation.Mapping;
@@ -206,6 +207,7 @@ public sealed class WorkflowExecutionsController : ControllerBase
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<ActionResult<WorkflowExecutionResponse>> Create(
         [FromBody] CreateWorkflowExecutionRequest request,
+        [FromServices] IConsumptionMeter meter,
         CancellationToken cancellationToken)
     {
         if (!ModelState.IsValid)
@@ -250,7 +252,12 @@ public sealed class WorkflowExecutionsController : ControllerBase
                 now,
                 request.InitialVariables);
 
-            await _executions.AddAsync(execution, cancellationToken);
+            // Billing: 1 workflow execution (BillingDeniedException → 402 via the billing exception filter).
+            await WorkflowExecutionMetering.StartAsync(meter, orgId, execution.Id, "manual", async () =>
+            {
+                await _executions.AddAsync(execution, cancellationToken);
+                return true;
+            }, cancellationToken);
 
             return CreatedAtAction(
                 nameof(GetById),

@@ -1,3 +1,4 @@
+using Nexa.Billing.Client;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using nexthire_api.DTOs;
@@ -103,7 +104,7 @@ public class MetaAdsController : ControllerBase
                         "(must be a real host, not your-resource.cognitiveservices.azure.com)."
                 });
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not BillingDeniedException)
         {
             _logger.LogError(ex, "Creative preview generation failed unexpectedly");
             return StatusCode(

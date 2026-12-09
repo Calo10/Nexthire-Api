@@ -1,3 +1,5 @@
+using nexthire_api.Billing;
+using Nexa.Billing.Client;
 using System.Net;
 using System.Text;
 using System.Text.Json;
@@ -126,6 +128,21 @@ public class DocumentService : IDocumentService
         {
             _logger.LogWarning(ex, "DocumentService request failed (analysis). OrgId: {OrgId}, DocumentId: {DocumentId}", orgId, documentId);
             throw new DocumentServiceException("Document service request failed.", upstreamStatusCode: null, kind: DocumentServiceErrorKind.Network);
+        }
+
+        if (resp.StatusCode == HttpStatusCode.PaymentRequired)
+        {
+            // The Documents function meters its own AI usage in Nexa and refused this analysis (allowance, credits, plan or pricing).
+            // The document is preserved there with status billing_restricted; surface the standard billing denial.
+            var code = BillingErrorCodes.AiTokensExhausted;
+            try
+            {
+                using var body = JsonDocument.Parse(await resp.Content.ReadAsStringAsync(ct));
+                if (body.RootElement.TryGetProperty("code", out var c) && c.ValueKind == JsonValueKind.String && c.GetString() is { Length: > 0 } v) code = v;
+            }
+            catch (JsonException) { }
+            throw new BillingDeniedException(new BillingDenial(code, nexthire_api.Billing.BillingGuard.MessageFor(code), "nexthire", NextHireBillingFeatures.AiTokensMonthly,
+                null, null, null, null, BillingErrorCodes.IsUpgradeEligible(code), null, "documents_function"));
         }
 
         if (!resp.IsSuccessStatusCode)

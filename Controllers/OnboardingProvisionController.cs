@@ -15,11 +15,14 @@ public class OnboardingProvisionController : ControllerBase
 {
     private readonly IOrgProvisioningService _provisioning;
     private readonly ILogger<OnboardingProvisionController> _logger;
+    private readonly nexthire_api.Billing.ITrialStarter? _trials;
 
     public OnboardingProvisionController(
         IOrgProvisioningService provisioning,
-        ILogger<OnboardingProvisionController> logger)
+        ILogger<OnboardingProvisionController> logger,
+        nexthire_api.Billing.ITrialStarter? trials = null)
     {
+        _trials = trials;
         _provisioning = provisioning;
         _logger = logger;
     }
@@ -41,6 +44,14 @@ public class OnboardingProvisionController : ControllerBase
                 return BadRequest(ModelState);
 
             var result = await _provisioning.ProvisionAsync(request, cancellationToken);
+            // Only a NEW organization with a NEW admin can ask for the free trial (an existing account re-registering cannot reset it).
+            if (_trials is not null && result.AdminUserCreated && result.OrganizationId != Guid.Empty
+                && Guid.TryParse(result.AdminUserId.ToString(), out var newAdmin) && newAdmin != Guid.Empty)
+            {
+                var newOrg = result.OrganizationId;
+                try { await _trials.RecordRequestAsync(newOrg, newAdmin, cancellationToken); }
+                catch (Exception ex) { _logger.LogWarning(ex, "Trial request for org {OrgId} could not be recorded", newOrg); }
+            }
             return CreatedAtAction(nameof(Provision), new { id = result.OrganizationId }, result);
         }
         catch (ArgumentException ex)

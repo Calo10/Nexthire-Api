@@ -26,8 +26,10 @@ public class AuthController : ControllerBase
         IAuthLinkTokenStore authLinkTokenStore,
         IJwtTokenService jwtTokenService,
         INexaAccessTokenResolver nexaTokens,
-        ILogger<AuthController> logger)
+        ILogger<AuthController> logger,
+        nexthire_api.Billing.ITrialStarter? trials = null)
     {
+        _trials = trials;
         _nexaClient = nexaClient;
         _emailService = emailService;
         _authLinkTokenStore = authLinkTokenStore;
@@ -653,6 +655,8 @@ public class AuthController : ControllerBase
         });
     }
 
+    private readonly nexthire_api.Billing.ITrialStarter? _trials;
+
     private async Task<ActionResult<ExchangeTokenResponseDto>> FinishLoginAsync(NexaExchangeResponseDto nexaResponse)
     {
         var pending = PendingOrganizationSelection(nexaResponse);
@@ -662,6 +666,11 @@ public class AuthController : ControllerBase
         var suspended = await SuspendedOrganizationResultAsync(nexaResponse.Organization);
         if (suspended != null)
             return AccountSuspended();
+
+        // Free trial of a newly registered organization: started by Nexa at the admin's first verified sign-in (never blocks the sign-in).
+        if (_trials is not null && !nexaResponse.RequiresOrgSetup
+            && Guid.TryParse(nexaResponse.Organization?.GetOrgId(), out var trialOrg) && Guid.TryParse(nexaResponse.User.UserId, out var trialUser))
+            await _trials.TryStartOnSignInAsync(trialOrg, trialUser);
 
         var accessToken = _jwtTokenService.GenerateToken(
             nexaResponse.User.UserId,

@@ -1,3 +1,4 @@
+using Nexa.Billing.Client;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using nexthire_api.DTOs;
@@ -45,7 +46,7 @@ public class JobBotQuestionsController : ControllerBase
         {
             return NotFound(new { message = ex.Message });
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not BillingDeniedException)
         {
             _logger.LogError(ex, "Error listing bot questions for job {JobId}", jobId);
             return StatusCode(500, new { message = "An error occurred while retrieving bot questions" });
@@ -78,7 +79,7 @@ public class JobBotQuestionsController : ControllerBase
         {
             return NotFound(new { message = ex.Message });
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not BillingDeniedException)
         {
             _logger.LogError(ex, "Error getting bot question {QuestionId} for job {JobId}", id, jobId);
             return StatusCode(500, new { message = "An error occurred while retrieving the bot question" });
@@ -116,7 +117,7 @@ public class JobBotQuestionsController : ControllerBase
         {
             return BadRequest(new { message = ex.Message });
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not BillingDeniedException)
         {
             _logger.LogError(ex, "Error creating bot question for job {JobId}", jobId);
             return StatusCode(500, new { message = "An error occurred while creating the bot question" });
@@ -160,7 +161,7 @@ public class JobBotQuestionsController : ControllerBase
         {
             return BadRequest(new { message = ex.Message });
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not BillingDeniedException)
         {
             _logger.LogError(ex, "Error updating bot question {QuestionId} for job {JobId}", id, jobId);
             return StatusCode(500, new { message = "An error occurred while updating the bot question" });
@@ -193,7 +194,7 @@ public class JobBotQuestionsController : ControllerBase
         {
             return NotFound(new { message = ex.Message });
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not BillingDeniedException)
         {
             _logger.LogError(ex, "Error deleting bot question {QuestionId} for job {JobId}", id, jobId);
             return StatusCode(500, new { message = "An error occurred while deleting the bot question" });

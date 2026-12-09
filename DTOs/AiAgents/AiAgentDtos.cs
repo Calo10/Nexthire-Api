@@ -66,6 +66,10 @@ public class AgentContextDto
     public string Notes { get; set; } = string.Empty;
     public DateTimeOffset? LastRunAt { get; set; }
     public DateTimeOffset? NextRunAt { get; set; }
+    /// <summary>Set when the last scheduled run stopped because billing denied paid AI or messaging (allowance exhausted, plan, outage).
+    /// Data processed before the denial is kept; the next run is pushed out instead of retrying every poll.</summary>
+    public DateTimeOffset? BillingRestrictedAt { get; set; }
+    public string? BillingRestrictionCode { get; set; }
     /// <summary>Short machine-readable plan label from the last run (e.g. score+convert).</summary>
     public string LastPlan { get; set; } = string.Empty;
     /// <summary>Human-readable summary of the last run outcome.</summary>

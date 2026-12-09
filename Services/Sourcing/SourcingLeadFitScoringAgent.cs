@@ -99,6 +99,7 @@ public class SourcingLeadFitScoringAgent : ISourcingLeadFitScoringAgent
             var userPrompt = BuildUserPrompt(job, lead, dynamicAnswers, resolvedResumeSummary);
 
             var response = await _ai.GenerateReplyAsync(
+                new nexthire_api.Billing.Metering.AiCall(orgId, "sourcing.lead_fit_scoring", GateFeature: "ai.candidate_scoring.enabled"),
                 systemPrompt,
                 [new UserChatMessage(userPrompt)],
                 ResolveChatDeployment(),
@@ -134,6 +135,11 @@ public class SourcingLeadFitScoringAgent : ISourcingLeadFitScoringAgent
                 lead.Id,
                 lead.JobId,
                 fitScore);
+        }
+        catch (Nexa.Billing.Client.BillingDeniedException ex)
+        {
+            // Lead and its data are kept; only the AI score is not computed (billing-restricted). Not retried automatically.
+            _logger.LogInformation("Fit scoring for lead {LeadId} skipped: billing {Code}.", lead.Id, ex.Denial.Code);
         }
         catch (ClientResultException ex) when (ex.Status == 401)
         {
