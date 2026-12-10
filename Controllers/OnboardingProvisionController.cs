@@ -31,6 +31,8 @@ public class OnboardingProvisionController : ControllerBase
     /// Creates organization and admin user in Nexa via server-side provisioning key.
     /// </summary>
     [HttpPost("provision")]
+    [Microsoft.AspNetCore.RateLimiting.EnableRateLimiting(PublicRegistrationRateLimit.PolicyName)]
+    [ProducesResponseType(StatusCodes.Status429TooManyRequests)]
     [ProducesResponseType(typeof(ProvisionOrganizationResponseDto), StatusCodes.Status201Created)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status503ServiceUnavailable)]
@@ -69,4 +71,10 @@ public class OnboardingProvisionController : ControllerBase
             return StatusCode(500, new { message = "An error occurred while creating your organization." });
         }
     }
+}
+
+/// <summary>Per-client-address limit on anonymous sign-ups (RateLimits:PublicRegistration:PerHour, default 20).</summary>
+public static class PublicRegistrationRateLimit
+{
+    public const string PolicyName = "public-registration";
 }
