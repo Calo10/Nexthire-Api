@@ -484,6 +484,21 @@ builder.Services.AddCors(options =>
     });
 });
 
+// Public registration: limit scripted sign-ups per client address (same policy as LeadSphere). Trials stay protected by Nexa (verified e-mail, one per identity).
+builder.Services.AddRateLimiter(o =>
+{
+    o.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+    o.AddPolicy(nexthire_api.Controllers.PublicRegistrationRateLimit.PolicyName, http =>
+        System.Threading.RateLimiting.RateLimitPartition.GetFixedWindowLimiter(
+            http.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+            _ => new System.Threading.RateLimiting.FixedWindowRateLimiterOptions
+            {
+                PermitLimit = builder.Configuration.GetValue("RateLimits:PublicRegistration:PerHour", 20),
+                Window = TimeSpan.FromHours(1),
+                QueueLimit = 0,
+            }));
+});
+
 var app = builder.Build();
 
 // Configure the HTTP request pipeline.
@@ -502,6 +517,7 @@ app.UseSwaggerUI(c =>
 
 app.UseRouting();
 app.UseCors("AllowFrontend");
+app.UseRateLimiter();
 if (!app.Environment.IsDevelopment())
 {
     app.UseHttpsRedirection();
