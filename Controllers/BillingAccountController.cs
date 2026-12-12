@@ -315,6 +315,22 @@ public partial class BillingAccountController : ControllerBase
         return Ok(CheckoutResponse(r));
     }
 
+    /// <summary>
+    /// Starts the private Checkout of the organization's pending Enterprise agreement, directly from the customer's account. The session is created
+    /// on demand by Nexa for the caller's own organization; nothing about the negotiated terms is taken from the browser.
+    /// </summary>
+    [HttpPost("agreement/checkout")]
+    public async Task<IActionResult> AgreementCheckout(CancellationToken ct)
+    {
+        await RequireBillingAdminAsync(ct);
+        var r = await Call(HttpMethod.Post, $"products/{Product}/agreement/checkout", new
+        {
+            successUrl = ReturnUrl("subscription", "success"),
+            cancelUrl = ReturnUrl("subscription", "canceled"),
+        }, ct: ct);
+        return Ok(CheckoutResponse(r));
+    }
+
     /// <summary>Hosted checkout for a one-time add-on (AI Boost). Credits are granted only when Nexa confirms payment, never on the redirect.</summary>
     [HttpPost("checkout/addon")]
     public async Task<IActionResult> AddonCheckout([FromBody] AddonCheckoutBody body, CancellationToken ct)
@@ -337,7 +353,7 @@ public partial class BillingAccountController : ControllerBase
     public async Task<IActionResult> Portal(CancellationToken ct)
     {
         await RequireBillingAdminAsync(ct);
-        var r = await Call(HttpMethod.Post, "portal-session", new { returnUrl = ReturnUrl("portal", null) }, ct: ct);
+        var r = await Call(HttpMethod.Post, "portal-session", new { returnUrl = ReturnUrl("portal", null), product = Product }, ct: ct);
         return Ok(CheckoutResponse(r));
     }
 

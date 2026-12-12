@@ -40,6 +40,10 @@ public class OnboardingProvisionController : ControllerBase
         [FromBody] ProvisionOrganizationRequestDto request,
         CancellationToken cancellationToken)
     {
+        // Public self-service registration can be switched off (Registration:PublicEnabled=false) while administrator-driven onboarding,
+        // invitations and password setup keep working: those never go through this anonymous endpoint.
+        if (!HttpContext.RequestServices.GetRequiredService<Microsoft.Extensions.Configuration.IConfiguration>().GetValue("Registration:PublicEnabled", true))
+            return StatusCode(StatusCodes.Status403Forbidden, new { code = "registration_disabled", message = "Self-service registration is currently closed. Contact your account manager to get access." });
         try
         {
             if (!ModelState.IsValid)
